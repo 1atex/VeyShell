@@ -1,0 +1,36 @@
+name: Bug report
+description: Report a crash, incorrect output, or unexpected behavior in VeyShell.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **This report is public.** Use names like `user@example.invalid`. Remove hostnames, IP addresses, usernames and private paths from error messages and screenshots. Never share credentials, SSH keys, MCP setup commands, or profile exports.
+
+        For a suspected security issue, [contact the developer privately](https://veyshell.tech/en/support/).
+  - type: input
+    id: environment
+    attributes:
+      label: VeyShell version and Windows version
+      description: Include the installation type if you know it. For a build from source, include the commit.
+      placeholder: VeyShell 2.5.3, portable ZIP, Windows 11 24H2
+    validations:
+      required: true
+  - type: textarea
+    id: behavior
+    attributes:
+      label: What happened and what did you expect?
+      description: Include the exact error message if you can share it safely.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can we reproduce it?
+      description: If it only happened once, describe what you were doing just before it happened.
+      placeholder: |
+        1. Connect to a test server.
+        2. Open the SFTP panel with Ctrl+Shift+F.
+        3. ...
+    validations:
+      required: true

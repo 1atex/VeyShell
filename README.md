@@ -7,26 +7,38 @@
   Built with Rust, Win32, Direct2D and DirectWrite. Available in English and Russian.
 </p>
 <p align="center">
-  <a href="https://veyshell.tech/en/"><strong>Download for Windows x64</strong></a> ·
+  <a href="https://github.com/1atex/VeyShell/releases/latest"><strong>Download for Windows x64</strong></a> ·
+  <a href="https://veyshell.tech/en/">Website</a> ·
   <a href="#eight-ssh-tabs">Benchmarks</a> ·
   <a href="#build-from-source">Build from source</a> ·
+  <a href="https://github.com/1atex/VeyShell/discussions">Discussions</a> ·
   <a href="LICENSE">GPL-3.0-only</a>
 </p>
 <p align="center">
   <a href="https://github.com/1atex/VeyShell/actions/workflows/build.yml"><img src="https://github.com/1atex/VeyShell/actions/workflows/build.yml/badge.svg" alt="Windows build"></a>
 </p>
 
-![SSH terminal with a docked SFTP browser and two active sessions](assets/terminal.png)
+![Dock SFTP next to an SSH terminal, then select two files for a direct server-to-server copy](assets/ssh-sftp.gif)
+
+<sub>VeyShell 2.5.3 with simulated servers on localhost · [Still image](assets/terminal.png)</sub>
 
 ## First connection
 
-1. Download the [installer or portable ZIP](https://veyshell.tech/en/). For the portable version, extract the entire folder and run `Veyra.exe`. Veyra is the internal executable name.
+1. Download the [installer or portable ZIP](https://github.com/1atex/VeyShell/releases/latest). For the portable version, extract the entire folder and run `Veyra.exe`. Veyra is the internal executable name.
 2. Add a server or press <kbd>Ctrl</kbd> + <kbd>I</kbd> to import profiles from OpenSSH, Termius or MobaXterm.
 3. Compare the server’s SHA-256 host key fingerprint with a trusted copy before accepting it.
 
 Open up to eight SSH tabs. Split two sessions side by side with <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>S</kbd> or toggle SFTP with <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>F</kbd>. Press <kbd>F1</kbd> for the full shortcut list.
 
-## Inside VeyShell
+## Server monitoring
+
+Check the load on a host, find the busiest processes and inspect containers, services and logs in the same SSH session.
+
+![Switch from live metrics to processes, containers, services and system logs](assets/monitoring.gif)
+
+<details>
+<summary>Open the screenshot gallery</summary>
+
 
 | Server-to-server transfers | Docker and Kubernetes |
 | :--- | :--- |
@@ -37,6 +49,10 @@ Open up to eight SSH tabs. Split two sessions side by side with <kbd>Ctrl</kbd> 
 | :--- | :--- |
 | [![CPU usage and host metrics](assets/monitor.png)](assets/monitor.png) | [![Health summary across seven hosts](assets/summary.png)](assets/summary.png) |
 | Track CPU, memory, disk and network activity. Set up Telegram alerts for spikes. | Check selected hosts in parallel. VeyShell reuses open sessions and closes temporary connections after collecting metrics. |
+
+</details>
+
+## X11 and MCP
 
 **X11 forwarding** starts the bundled X server on demand. The remote host needs `xauth` and SSH forwarding enabled for X11. Enable it only for hosts you trust.
 
@@ -88,7 +104,13 @@ Every push and pull request runs formatting checks, Clippy, tests and a Windows 
 - **VeyShell-Windows-x64-unsigned** includes a portable ZIP, an NSIS installer and SHA-256 checksums.
 - **X11-sources** contains the matching Cygwin/X source packages.
 
-CI builds are unsigned. For the signed Windows installer, use the [download page](https://veyshell.tech/en/).
+CI builds are unsigned. The installer and executables in [GitHub Releases](https://github.com/1atex/VeyShell/releases/latest) use a self-signed certificate. Windows may show an untrusted publisher warning. See the release notes for checksums and update instructions.
+
+## Questions and feedback
+
+- [Ask a question](https://github.com/1atex/VeyShell/discussions/categories/q-a) or [discuss an idea](https://github.com/1atex/VeyShell/discussions/categories/ideas). English and Russian are both welcome.
+- [Report a bug or request a feature](https://github.com/1atex/VeyShell/issues/new/choose). Keep credentials, MCP setup commands, real addresses and usernames out of public reports.
+- For sensitive issues, [contact the developer privately](https://veyshell.tech/en/support/).
 
 ## License
 

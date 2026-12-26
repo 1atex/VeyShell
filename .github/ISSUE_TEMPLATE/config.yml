@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Questions and ideas
+    url: https://github.com/1atex/VeyShell/discussions
+    about: Get help with setup, compare workflows, or discuss an idea with other users.
+  - name: Private support
+    url: https://veyshell.tech/en/support/
+    about: Contact the developer about sensitive issues. Never send credentials or SSH keys.

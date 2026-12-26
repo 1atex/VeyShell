@@ -1,0 +1,26 @@
+name: Feature request
+description: Suggest a specific improvement to a workflow in VeyShell.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        For open-ended ideas or setup questions, [start a discussion](https://github.com/1atex/VeyShell/discussions).
+
+        **This request is public.** Use fictional examples. Keep server details, credentials, SSH keys, and MCP setup commands private.
+  - type: textarea
+    id: task
+    attributes:
+      label: What are you trying to do?
+      description: Describe your current steps and where you get stuck or lose time.
+      placeholder: I transfer a batch of files between hosts. If the connection drops, I have to check each file before retrying.
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: What would make that easier?
+      description: A short example of the result you want is enough.
+      placeholder: Show which files arrived intact and let me retry only the missing files.
+    validations:
+      required: true
