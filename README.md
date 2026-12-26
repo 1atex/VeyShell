@@ -9,7 +9,7 @@
 <p align="center">
   <a href="https://github.com/1atex/VeyShell/releases/latest"><strong>Download for Windows x64</strong></a> ·
   <a href="https://veyshell.tech/en/">Website</a> ·
-  <a href="#eight-ssh-tabs">Benchmarks</a> ·
+  <a href="#benchmarks">Benchmarks</a> ·
   <a href="#build-from-source">Build from source</a> ·
   <a href="https://github.com/1atex/VeyShell/discussions">Discussions</a> ·
   <a href="LICENSE">GPL-3.0-only</a>
@@ -58,7 +58,35 @@ Check the load on a host, find the busiest processes and inspect containers, ser
 
 **Coding agents** can connect over local MCP. Right-click a server or group to copy its setup command. The grant lets an agent run shell commands as your SSH user without asking each time, even while the app is closed. Use **Revoke MCP access** when finished.
 
-## Eight SSH tabs
+## Benchmarks
+
+### One SSH session in the background
+
+Each client received the same stream of 1,000 lines per second from a local SSH server. Memory is in MiB. CPU is the percentage of the whole machine used by the client and its helpers. Values are medians of three launches. The last column also shows the full range.
+
+| Windows client | Private idle | Private stream | Total idle | Total stream | CPU idle | CPU stream |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: |
+| PuTTY 0.83 | 3.7 | 4.9 | 18.4 | 19.7 | <0.01% | 0.13% (0.01–0.21%) |
+| VeyShell 2.5.3 | 29.4 | 33.4 | 57.3 | 61.3 | <0.01% | 0.69% (0.42–2.26%) |
+| MobaXterm Home 26.7 | 74.7 | 79.6 | 187.7 | 193.9 | 0.34% | 1.45% (1.38–1.52%) |
+| Tabby 1.0.238 | 309.0 | 329.2 | 623.4 | 644.8 | 0.11% | 1.70% (1.60–2.60%) |
+
+PuTTY used the least memory. VeyShell used 33.4 MiB of private memory while streaming, compared with 79.6 MiB for MobaXterm Home and 329.2 MiB for Tabby. VeyShell’s CPU use varied considerably across launches.
+
+<details>
+<summary>How to read the comparison</summary>
+
+- Windows 11 Pro, Ryzen 5 5600X, 12 logical processors. Each client ran in the background with a 1440 × 900 client area. The windows stayed open without being minimized. A point near the center was covered at every sample. This measures background resource use. It does not measure frame rate, input latency or file transfer speed.
+- Each launch used a new SSH session against Paramiko on loopback. The server sent 96 initial lines, then 15 seconds of idle time and 15 seconds of streaming in batches of 50 lines every 50 ms. The terminal had to answer a cursor position query after the stream.
+- Each phase included 3 seconds of warm-up and 12 seconds of measurement. Four of 16 attempts were repeated in full after window state or focus changes. Memory uses the median of 12 samples per launch. CPU uses the change in process time over the full measurement interval.
+- Private and total working sets are summed across the client process tree. Total working sets may count shared pages more than once. Values below 0.01% include readings below the timer resolution.
+- The terminal grids, negotiated ciphers and background services varied. VeyShell had polling off. MobaXterm Home used its bundled SSH client without the SFTP browser and included the X server. The raw data records settings and process names for each client.
+
+</details>
+
+[Raw samples, executable hashes and methodology](assets/comparison-2.5.3.json)
+
+### Eight SSH tabs
 
 | Version | Workload | Private working set | Total working set | CPU |
 | :--- | :--- | ---: | ---: | ---: |
