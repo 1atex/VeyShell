@@ -5,6 +5,15 @@ use windows::Win32::UI::WindowsAndMessaging::{
     MB_ICONINFORMATION, MB_ICONWARNING, PostMessageW, WM_CLOSE,
 };
 
+// Claim an empty profile once, even if the user skips the invitation.
+// Existing installations, read errors and concurrent instances fail closed.
+fn first_launch(dir: &std::path::Path) -> bool {
+    use std::fs;
+    fs::create_dir_all(dir).is_ok()
+        && fs::read_dir(dir).is_ok_and(|mut entries| entries.next().is_none())
+        && fs::File::create_new(dir.join("welcome-seen")).is_ok()
+}
+
 fn external_installer_allowed() -> bool {
     use std::sync::LazyLock;
     use windows::Win32::Foundation::APPMODEL_ERROR_NO_PACKAGE;
@@ -48,6 +57,17 @@ fn wait_for<T: Send + 'static>(
         .map(Some)
 }
 impl Workspace {
+    pub(crate) fn prepare_first_launch(&mut self) {
+        self.desk.first_launch = external_installer_allowed()
+            && std::env::var_os("LOCALAPPDATA")
+                .filter(|root| !root.is_empty())
+                .is_some_and(|root| first_launch(&std::path::PathBuf::from(root).join("Veyra")))
+            && self.desk.panel == Some(Panel::Welcome);
+        if self.desk.first_launch {
+            self.redraw();
+        }
+    }
+
     fn cannot_restart(&self) -> bool {
         self.tabs
             .iter()
@@ -284,7 +304,10 @@ impl Frame<'_> {
     pub(super) fn manage_panel(&self, welcome: bool) {
         let (p, c, d) = (&self.p, self.c, self.d);
         let extra = !welcome && external_installer_allowed();
-        let height = if welcome {
+        let offer = welcome && d.first_launch && d.height >= 472.;
+        let height = if offer {
+            456.
+        } else if welcome {
             401.
         } else if extra {
             494.
@@ -457,6 +480,53 @@ impl Frame<'_> {
             );
             self.bind(row, a)
         }
+        if offer {
+            self.small(
+                rect(x + 24., y + 394., 295., 40.),
+                tr!("Анонимная статистика · по желанию"),
+            );
+            self.button(
+                rect(x + 326., y + 394., 178., 40.),
+                ShareFirstLaunch,
+                tr!("Учесть запуск"),
+                "equalizer",
+                false,
+            );
+        }
         c.reset_transform();
+    }
+}
+
+#[cfg(test)]
+mod first_launch_tests {
+    use super::first_launch;
+    #[test]
+    fn new_profile_only_even_if_skipped() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("fresh");
+        assert!(first_launch(&dir));
+        assert!(!first_launch(&dir));
+        let existing = root.path().join("existing");
+        std::fs::create_dir(&existing).unwrap();
+        std::fs::write(existing.join("profiles.tsv"), b"").unwrap();
+        assert!(!first_launch(&existing));
+        assert!(!first_launch(&existing.join("profiles.tsv")));
+    }
+
+    #[test]
+    fn one_invitation_for_concurrent_windows() {
+        let dir = tempfile::tempdir().unwrap();
+        std::thread::scope(|s| {
+            let jobs: Vec<_> = (0..8)
+                .map(|_| s.spawn(|| first_launch(dir.path())))
+                .collect();
+            assert_eq!(
+                jobs.into_iter()
+                    .filter_map(|j| j.join().ok())
+                    .filter(|v| *v)
+                    .count(),
+                1
+            );
+        });
     }
 }

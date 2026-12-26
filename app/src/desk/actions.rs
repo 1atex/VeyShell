@@ -596,6 +596,24 @@ impl Workspace {
                     let _ = copy(self.hwnd, &s);
                 }
             }
+            ShareFirstLaunch => {
+                if welcome {
+                    d.panel = Some(Panel::Welcome);
+                    if std::mem::take(&mut d.first_launch)
+                        && dialog(
+                            self.hwnd,
+                            tr!(
+                                "Отправить на veyshell.tech одно сообщение о первом запуске и версии VeyShell? Без идентификатора устройства, адресов серверов и содержимого сеансов. Повторных отправок не будет. Отказ не влияет на работу приложения."
+                            ),
+                            MB_YESNO | MB_ICONINFORMATION | MB_DEFBUTTON2,
+                        ) == IDYES
+                    {
+                        let _ = std::thread::Builder::new()
+                            .name("first-launch".into())
+                            .spawn(crate::update::share_first_launch);
+                    }
+                }
+            }
             Language(mode) => {
                 if welcome {
                     d.panel = Some(Panel::Welcome);

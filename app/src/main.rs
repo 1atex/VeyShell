@@ -102,6 +102,7 @@ fn run() -> Result<()> {
         windows::Win32::UI::Shell::DragAcceptFiles(hwnd, true);
         let _ = ShowWindow(hwnd, SW_SHOW);
         app.restore_focus();
+        app.prepare_first_launch();
         app.start_update_check();
         let mut m = MSG::default();
         while app.next_message(&mut m) {

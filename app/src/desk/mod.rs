@@ -119,6 +119,7 @@ pub enum Act {
     CheckRelease,
     LocalRelease,
     StartupRelease,
+    ShareFirstLaunch,
     SshRoute(access_route::Action),
     SortBy(folders::Sort),
     Arrange(arrange::Action),
@@ -290,6 +291,7 @@ static SECTIONS: veyra_i18n::Pair<[(Page, &str, &str); 5]> = veyra_i18n::pair!([
 ]);
 pub struct Desk {
     startup_updates: bool,
+    first_launch: bool,
     ssh_route: Option<Box<access_route::Editor>>,
     badges: badges::Picker,
     countries: badges::Countries,
@@ -356,6 +358,7 @@ impl Desk {
         Self {
             page: Servers,
             startup_updates: maintenance::startup_enabled(),
+            first_launch: false,
             badges: Default::default(),
             countries: Default::default(),
             panel: None,

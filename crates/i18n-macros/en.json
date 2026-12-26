@@ -1,4 +1,7 @@
 {
+  "Анонимная статистика · по желанию": "Anonymous statistics · optional",
+  "Учесть запуск": "Count launch",
+  "Отправить на veyshell.tech одно сообщение о первом запуске и версии VeyShell? Без идентификатора устройства, адресов серверов и содержимого сеансов. Повторных отправок не будет. Отказ не влияет на работу приложения.": "Send a one-time first launch event and VeyShell version to veyshell.tech? No device ID, server addresses or session content will be sent. There are no retries. Declining does not affect the app.",
   "\n\n{}\nРиск · {}\nПроверка · {}\nОткат · {}\n\n{}": "\n\n{}\nRisk · {}\nCheck · {}\nRollback · {}\n\n{}",
   "\n\nВарианты действий\n": "\n\nAvailable actions\n",
   "\n\nВыбор может содержать закрытые ключи или секреты.": "\n\nYour selection may include private keys or secrets.",

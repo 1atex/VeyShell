@@ -1,6 +1,6 @@
 mod online;
 pub(crate) type Check = Result<Option<Offer>, String>;
-pub(crate) use online::{Offer, check, finish_restart};
+pub(crate) use online::{Offer, check, finish_restart, share_first_launch};
 use ring::signature::{RSA_PKCS1_2048_8192_SHA256, UnparsedPublicKey};
 use sha2::{Digest, Sha256};
 use std::fs::File;

@@ -159,7 +159,16 @@ impl Drop for Http {
         }
     }
 }
+pub(crate) fn share_first_launch() {
+    let path = concat!("/events/first-launch/", env!("CARGO_PKG_VERSION"));
+    let _ = request(path, 0, true);
+}
+
 fn get(path: &str, limit: usize) -> Option<Vec<u8>> {
+    request(path, limit, false)
+}
+
+fn request(path: &str, limit: usize, first_launch: bool) -> Option<Vec<u8>> {
     let start = Instant::now();
     unsafe {
         let session = Http::new(WinHttpOpen(
@@ -173,7 +182,7 @@ fn get(path: &str, limit: usize) -> Option<Vec<u8>> {
         let conn = Http::new(WinHttpConnect(session.0, w!("veyshell.tech"), 443, 0))?;
         let req = Http::new(WinHttpOpenRequest(
             conn.0,
-            w!("GET"),
+            if first_launch { w!("POST") } else { w!("GET") },
             &HSTRING::from(path),
             None,
             None,
@@ -200,6 +209,9 @@ fn get(path: &str, limit: usize) -> Option<Vec<u8>> {
             null_mut(),
         )
         .ok()?;
+        if first_launch {
+            return (status == 204).then(Vec::new);
+        }
         if status != 200 {
             return None;
         }

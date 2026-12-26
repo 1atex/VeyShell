@@ -132,6 +132,8 @@ Every push and pull request runs formatting checks, Clippy, tests and a Windows 
 - **VeyShell-Windows-x64-unsigned** includes a portable ZIP, an NSIS installer and SHA-256 checksums.
 - **X11-sources** contains the matching Cygwin/X source packages.
 
+Starting with 2.5.4, the welcome screen offers **Count launch** once for a new profile. Confirming sends one empty HTTPS request with the release version to veyshell.tech. It is off by default. There is no device ID, account, server address or session data in the event. Skipping it has no effect on the app. [Privacy details](https://veyshell.tech/en/privacy/#counts)
+
 CI builds are unsigned. The installer and executables in [GitHub Releases](https://github.com/1atex/VeyShell/releases/latest) use a self-signed certificate. Windows may show an untrusted publisher warning. See the release notes for checksums and update instructions.
 
 ## Questions and feedback
