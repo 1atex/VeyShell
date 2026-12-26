@@ -1,0 +1,34 @@
+(set -o pipefail; ip -brief address show | sed -n '1,30p')
+ip -4 route show default
+ip -6 route show default
+(set -o pipefail; ip -s link show | sed -n '1,36p')
+ss -s
+(set -o pipefail; ss -lntu | sed -n '1,30p')
+nstat -asz TcpRetransSegs TcpExtListenDrops TcpExtListenOverflows UdpRcvbufErrors
+nproc
+uptime
+free -m
+vmstat -w 1 4
+ss -lnt 'sport = :8080'
+seq 8 | xargs -P2 -n1 sh -c 'curl -q --noproxy "*" -sS --max-time 2 -o /dev/null -w "probe=$0 code=%{http_code} total=%{time_total}s\n" http://127.0.0.1:8080/health'
+ss -lnt 'sport = :8080'
+kubectl config current-context
+timeout 10s kubectl --request-timeout=5s get --raw=/readyz
+(set -o pipefail; timeout 12s kubectl --request-timeout=5s get nodes | sed -n '1,26p')
+(set -o pipefail; timeout 12s kubectl --request-timeout=5s -n default get deployments | sed -n '1,26p')
+(set -o pipefail; timeout 12s kubectl --request-timeout=5s -n default get pods | sed -n '1,26p')
+(set -o pipefail; timeout 12s kubectl --request-timeout=5s -n default get jobs | sed -n '1,26p')
+ss -lnt 'sport = :80'
+curl -q --noproxy '*' -sS --max-time 4 -o /dev/null -w 'code=%{http_code} bytes=%{size_download}\n' http://127.0.0.1/
+curl -q --noproxy '*' -sS --max-time 4 -o /dev/null -w 'connect=%{time_connect}s first=%{time_starttransfer}s total=%{time_total}s\n' http://127.0.0.1/
+nginx -v 2>&1
+systemctl show nginx.service --no-pager -p LoadState -p ActiveState -p SubState -p Result -p NRestarts
+ps -C nginx -o pid,etimes,pcpu,rss,stat,comm | sed -n '1,21p'
+ps -C ffmpeg -o pid,etimes,time,pcpu,rss,stat,comm | sed -n '1,21p'
+for pid in $(pgrep -x ffmpeg | head -n 20); do if test -r "/proc/$pid/io"; then echo "PID $pid"; awk '/^(rchar|wchar|read_bytes|write_bytes):/' "/proc/$pid/io"; fi; done
+vmstat -w 1 3
+df -hP / /tmp
+df -iP / /tmp
+cat /proc/pressure/io
+timeout 5s nvidia-smi dmon -s u -c 1
+timeout 5s nvidia-smi --query-gpu=index,memory.used,memory.total,temperature.gpu --format=csv

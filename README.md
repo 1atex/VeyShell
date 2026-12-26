@@ -1,0 +1,95 @@
+<p align="center">
+  <img src="assets/logo.svg" width="80" height="80" alt="">
+</p>
+<h1 align="center">VeyShell</h1>
+<p align="center">
+  <strong>SSH, SFTP and live server metrics in one native Windows app.</strong><br>
+  Built with Rust, Win32, Direct2D and DirectWrite. Available in English and Russian.
+</p>
+<p align="center">
+  <a href="https://veyshell.tech/en/"><strong>Download for Windows x64</strong></a> ·
+  <a href="#eight-ssh-tabs">Benchmarks</a> ·
+  <a href="#build-from-source">Build from source</a> ·
+  <a href="LICENSE">GPL-3.0-only</a>
+</p>
+<p align="center">
+  <a href="https://github.com/1atex/VeyShell/actions/workflows/build.yml"><img src="https://github.com/1atex/VeyShell/actions/workflows/build.yml/badge.svg" alt="Windows build"></a>
+</p>
+
+![SSH terminal with a docked SFTP browser and two active sessions](assets/terminal.png)
+
+## First connection
+
+1. Download the [installer or portable ZIP](https://veyshell.tech/en/). For the portable version, extract the entire folder and run `Veyra.exe`. Veyra is the internal executable name.
+2. Add a server or press <kbd>Ctrl</kbd> + <kbd>I</kbd> to import profiles from OpenSSH, Termius or MobaXterm.
+3. Compare the server’s SHA-256 host key fingerprint with a trusted copy before accepting it.
+
+Open up to eight SSH tabs. Split two sessions side by side with <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>S</kbd> or toggle SFTP with <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>F</kbd>. Press <kbd>F1</kbd> for the full shortcut list.
+
+## Inside VeyShell
+
+| Server-to-server transfers | Docker and Kubernetes |
+| :--- | :--- |
+| [![Two remote directories open side by side](assets/transfer.png)](assets/transfer.png) | [![Container and workload status](assets/containers.png)](assets/containers.png) |
+| Copy files directly between Linux hosts when the source has SSH key access to the destination. | Inspect workloads alongside processes, services and logs. |
+
+| Live monitoring | Fleet summary |
+| :--- | :--- |
+| [![CPU usage and host metrics](assets/monitor.png)](assets/monitor.png) | [![Health summary across seven hosts](assets/summary.png)](assets/summary.png) |
+| Track CPU, memory, disk and network activity. Set up Telegram alerts for spikes. | Check selected hosts in parallel. VeyShell reuses open sessions and closes temporary connections after collecting metrics. |
+
+**X11 forwarding** starts the bundled X server on demand. The remote host needs `xauth` and SSH forwarding enabled for X11. Enable it only for hosts you trust.
+
+**Coding agents** can connect over local MCP. Right-click a server or group to copy its setup command. The grant lets an agent run shell commands as your SSH user without asking each time, even while the app is closed. Use **Revoke MCP access** when finished.
+
+## Eight SSH tabs
+
+| Version | Workload | Private working set | Total working set | CPU |
+| :--- | :--- | ---: | ---: | ---: |
+| 2.5.0 | Idle | 36.1 MiB | 61.6 MiB | <0.01% |
+| 2.5.1 | Idle | 37.2 MiB | 66.4 MiB | <0.01% |
+| 2.5.0 | 1,000 lines/s in one tab | 39.0 MiB | 64.6 MiB | 3.49% |
+| 2.5.1 | 1,000 lines/s in one tab | 39.8 MiB | 69.1 MiB | 1.77% |
+
+With one tab streaming output, median CPU use fell from 3.49% to 1.77% while the total working set grew by 4.5 MiB. These measurements apply to the two builds listed above.
+
+<details>
+<summary>Test setup and timing</summary>
+
+- Windows 11 Pro build 26300, Ryzen 5 5600X, 12 logical processors. CPU is expressed as a share of the whole machine.
+- Eight local SSH sessions against Paramiko, 1440 × 900 window, inspector open, automatic polling off.
+- Each tab received 96 initial lines. During the streaming stage, the foreground tab received 50 ASCII lines every 50 ms while the other seven stayed connected.
+- Three launches per version. Each stage used a 3-second warm-up and a 12-second measurement window. The table shows medians across launches.
+
+</details>
+
+[Raw samples and executable hashes](assets/benchmark-2.5.1.json) · [Interactive comparison](https://veyshell.tech/en/#benchmarks)
+
+## Build from source
+
+On Windows x64, install Rust 1.94 or later with the `x86_64-pc-windows-msvc` toolchain, Visual Studio Build Tools with **Desktop development with C++** and the Windows SDK, and Python 3. Make sure `curl.exe` and `tar.exe` are on your PATH.
+
+Run these commands in PowerShell from the repository root.
+
+```powershell
+cargo build --workspace --release --locked
+python tools/prepare_x11.py
+.\target\release\Veyra.exe
+```
+
+The Python script downloads pinned Cygwin/X packages, verifies their SHA-512 hashes and places `X11.tar` beside the executable. To prepare corresponding source archives for redistribution, use `python tools/prepare_x11.py --sources`.
+
+Run tests with `cargo test --workspace --release --locked` or inspect the [Windows build workflow](.github/workflows/build.yml).
+
+### GitHub Actions
+
+Every push and pull request runs formatting checks, Clippy, tests and a Windows x64 release build. To download a build, open a successful [workflow run](https://github.com/1atex/VeyShell/actions/workflows/build.yml) and look under **Artifacts**.
+
+- **VeyShell-Windows-x64-unsigned** includes a portable ZIP, an NSIS installer and SHA-256 checksums.
+- **X11-sources** contains the matching Cygwin/X source packages.
+
+CI builds are unsigned. For the signed Windows installer, use the [download page](https://veyshell.tech/en/).
+
+## License
+
+VeyShell source code is licensed under the [GNU General Public License v3.0 only](LICENSE). UI assets and third-party components retain their respective licenses.

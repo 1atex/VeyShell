@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="960" viewBox="0 -960 960 960">
+  <title>Veyra</title>
+  <rect x="12" y="-948" width="936" height="936" rx="252" fill="#162636"/>
+  <g id="i-veyra-left" fill="#93b8e4">
+    <path d="M153 -716 H301 Q347 -716 369 -675 L460 -508 L364 -335 L130 -673 Q104 -716 153 -716 Z"/>
+  </g>
+  <g id="i-veyra-wing" fill="#91dfc6">
+    <path d="M386 -302 L596 -685 Q618 -726 667 -726 H814 Q853 -726 831 -691 L527 -210 Q486 -147 441 -213 Z"/>
+  </g>
+  <g id="i-veyra-prompt" fill="#93b8e4">
+    <path d="M659 -295 H806 Q830 -295 830 -271 V-219 Q830 -195 806 -195 H598 Z"/>
+  </g>
+</svg>

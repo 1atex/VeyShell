@@ -1,0 +1,61 @@
+name: Windows build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 45
+    env:
+      RUSTUP_TOOLCHAIN: 1.94.0
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Install Rust
+        run: rustup toolchain install $env:RUSTUP_TOOLCHAIN --profile minimal --component rustfmt,clippy --no-self-update
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+      - name: Lint
+        run: cargo clippy --workspace --all-targets --release --locked -- -D warnings
+      - name: Test
+        run: cargo test --workspace --release --locked
+      - name: Build
+        run: cargo build --workspace --release --locked
+
+      - name: Prepare Cygwin/X runtime
+        run: python tools/prepare_x11.py
+      - name: Collect matching Cygwin/X sources
+        run: python tools/prepare_x11.py --sources
+      - name: Install NSIS
+        run: choco install nsis --version=3.11.0 -y --no-progress
+      - name: Package unsigned binaries
+        run: ./tools/package-ci.ps1
+
+      - name: Upload X11 sources
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: X11-sources
+          path: target/release/X11-sources.zip
+          archive: false
+          if-no-files-found: error
+          retention-days: 14
+      - name: Upload unsigned packages
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: VeyShell-Windows-x64-unsigned
+          path: |
+            dist/VeyShell-*-portable-x64-unsigned.zip
+            dist/VeyShell-*-setup-x64-unsigned.exe
+            dist/SHA256SUMS.txt
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 14

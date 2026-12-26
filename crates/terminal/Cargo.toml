@@ -1,0 +1,10 @@
+[package]
+license.workspace = true
+name = "veyra-terminal"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+veyra-i18n = { path = "../i18n" }
+alacritty_terminal = { version = "0.26", default-features = false }

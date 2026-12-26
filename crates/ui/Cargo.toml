@@ -1,0 +1,11 @@
+[package]
+license.workspace = true
+name = "veyra-ui"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+veyra-i18n = { path = "../i18n" }
+windows.workspace = true
+windows-numerics = "0.3"
