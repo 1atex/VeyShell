@@ -23,9 +23,14 @@ pub fn challenge(owner: HWND, text: &str) -> Option<Zeroizing<String>> {
     show_inner(owner, text, MB_YESNO | MB_ICONQUESTION, Mode::Secret).1
 }
 
+pub(crate) fn recovery_key(owner: HWND, text: &str) -> Option<Zeroizing<String>> {
+    show_inner(owner, text, MB_YESNO | MB_ICONQUESTION, Mode::Recovery).1
+}
+
 enum Mode<'a> {
     Plain,
     Secret,
+    Recovery,
     Update,
     Progress(&'a mut dyn FnMut() -> bool),
 }
@@ -64,7 +69,7 @@ fn show_inner(
         };
         let previous = GetFocus();
         let enabled = IsWindowEnabled(owner).as_bool();
-        let mut input = if matches!(mode, Mode::Secret) {
+        let mut input = if matches!(mode, Mode::Secret | Mode::Recovery) {
             let Ok(child) = CreateWindowExW(
                 Default::default(),
                 w!("EDIT"),
@@ -235,7 +240,11 @@ fn run(
             } else if input.is_some() || matches!(mode, Mode::Progress(_)) {
                 tr!("Отмена")
             } else if default == IDNO {
-                tr!("Нет")
+                if veyra_i18n::english() {
+                    "No"
+                } else {
+                    tr!("Нет")
+                }
             } else {
                 tr!("ОК")
             },
@@ -250,6 +259,8 @@ fn run(
                     } else {
                         tr!("Обновить")
                     }
+                } else if matches!(mode, Mode::Recovery) {
+                    tr!("Сверить")
                 } else if input.is_some() {
                     tr!("Ответить")
                 } else {
@@ -304,7 +315,13 @@ fn run(
                 WM_PAINT if m.hwnd == hwnd => {
                     let mut ps = PAINTSTRUCT::default();
                     BeginPaint(hwnd, &mut ps);
-                    let painted = view.paint(&mut canvas, style, &palette, &buttons);
+                    let painted = view.paint(
+                        &mut canvas,
+                        style,
+                        &palette,
+                        &buttons,
+                        matches!(mode, Mode::Recovery),
+                    );
                     let _ = EndPaint(hwnd, &ps);
                     painted?;
                     continue;

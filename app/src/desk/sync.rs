@@ -72,7 +72,9 @@ fn review(
     } else {
         tr!("Заменить список в хранилище?")
     };
-    let note = if pull {
+    let note = if pull && local == 0 {
+        tr!("Для входа на серверы понадобятся локальные пароли или SSH-ключи.")
+    } else if pull {
         tr!(
             "Прежний список сохранится в profiles-before-sync.tsv. Пароли и ключи останутся на этом ПК."
         )
@@ -154,7 +156,7 @@ impl Workspace {
                 )));
             }
             (LinkDevice, None) => {
-                let Some(key) = native::challenge(
+                let Some(key) = native::recovery_key(
                     hwnd,
                     tr!(
                         "Введите ключ восстановления с другого устройства (vs1.…). Перед заменой списка вы увидите изменения."

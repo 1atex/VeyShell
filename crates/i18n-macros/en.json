@@ -2527,5 +2527,8 @@
   "Удалить хранилище": "Delete vault",
   "Скачайте список или повторите отправку.": "Download the list or retry the upload.",
   "Подключить по ключу": "Link with recovery key",
-  "Создать хранилище": "Create vault"
+  "Создать хранилище": "Create vault",
+  "Сверить": "Review",
+  "Ключ восстановления": "Recovery key",
+  "Для входа на серверы понадобятся локальные пароли или SSH-ключи.": "Use local passwords or SSH keys to connect to these servers."
 }
