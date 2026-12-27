@@ -106,7 +106,7 @@ impl Frame<'_> {
             Font::Brand,
             p.ink,
         );
-        if r.w > 695. {
+        if r.w > 870. {
             let version = rect(x + 194., r.y + 10., 79., 28.);
             c.fill(version, 14., p.sel);
             c.center(
@@ -116,8 +116,9 @@ impl Frame<'_> {
                 p.fg,
             );
         }
-        let wide = r.w >= 610.;
+        let wide = r.w >= 724.;
         for (i, (action, title, icon)) in [
+            (Cloud(sync::Command::Open), tr!("Синхронизация"), "sync"),
             (Viewer, tr!("Просмотр"), "folder"),
             (AiSettings, tr!("Ключ ИИ"), "key"),
             (Show(Panel::Maintenance), tr!("Книга"), "category"),
@@ -131,7 +132,7 @@ impl Frame<'_> {
                 53.
             };
             self.button(
-                rect(end + 6. - (3 - i) as f32 * step, r.y + 4., step - 6., 40.),
+                rect(end + 6. - (4 - i) as f32 * step, r.y + 4., step - 6., 40.),
                 action,
                 if wide { title } else { "" },
                 icon,

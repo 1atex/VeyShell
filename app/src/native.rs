@@ -369,3 +369,96 @@ pub fn copy(owner: HWND, text: &str) -> Result<()> {
         result.map(|_| ())
     }
 }
+
+/// Publish only after Windows accepts the history/cloud exclusion format.
+/// The expiry worker retains a sequence number, never the recovery key.
+pub fn copy_sync_key(owner: HWND, key: &str) -> Result<()> {
+    let Some(code) = key.strip_prefix("vs1.") else {
+        return Err(E_INVALIDARG.into());
+    };
+    if code.len() != 43
+        || !code
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b))
+    {
+        return Err(E_INVALIDARG.into());
+    }
+    let mut text = Zeroizing::new([0u16; 48]);
+    for (out, ch) in text.iter_mut().zip(key.encode_utf16()) {
+        *out = ch;
+    }
+
+    unsafe {
+        let exclude = RegisterClipboardFormatW(w!("ExcludeClipboardContentFromMonitorProcessing"));
+        if exclude == 0 {
+            return Err(windows::core::Error::from_thread());
+        }
+        let _guard = Clipboard::open(owner).ok_or_else(windows::core::Error::from_thread)?;
+        EmptyClipboard()?;
+        // Any data in this registered format excludes the entire clipboard item.
+        // Never fall back to ordinary text if publication or verification fails.
+        set_sync_format(exclude, &[1, 0])?;
+        IsClipboardFormatAvailable(exclude)?;
+        set_sync_format(UNICODE_TEXT, &text[..])?;
+        let serial = GetClipboardSequenceNumber();
+        if serial == 0
+            || std::thread::Builder::new()
+                .name("clipboard-expiry".into())
+                .spawn(move || expire_sync_key(serial, exclude))
+                .is_err()
+        {
+            EmptyClipboard()?;
+            return Err(E_FAIL.into());
+        }
+        Ok(())
+    }
+}
+
+fn set_sync_format(format: u32, data: &[u16]) -> Result<()> {
+    use zeroize::Zeroize;
+    unsafe {
+        let mem = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, size_of_val(data))?;
+        let ptr = GlobalLock(mem).cast::<u16>();
+        if ptr.is_null() {
+            let err = windows::core::Error::from_thread();
+            let _ = GlobalFree(Some(mem));
+            return Err(err);
+        }
+        std::ptr::copy_nonoverlapping(data.as_ptr(), ptr, data.len());
+        let _ = GlobalUnlock(mem);
+        // On success the system owns this allocation. Only wipe/free on failure.
+        if let Err(err) = SetClipboardData(format, Some(HANDLE(mem.0))) {
+            let ptr = GlobalLock(mem).cast::<u16>();
+            if !ptr.is_null() {
+                std::slice::from_raw_parts_mut(ptr, data.len()).zeroize();
+                let _ = GlobalUnlock(mem);
+            }
+            let _ = GlobalFree(Some(mem));
+            return Err(err);
+        }
+        Ok(())
+    }
+}
+
+fn expire_sync_key(serial: u32, exclude: u32) {
+    use std::{thread::sleep, time::Duration};
+    sleep(Duration::from_secs(60));
+    // Retry short periods of contention. Both checks and deletion run under
+    // one clipboard lock so a subsequent copy cannot be erased by this timer.
+    for _ in 0..120 {
+        unsafe {
+            if OpenClipboard(None).is_ok() {
+                let _guard = Clipboard;
+                if GetClipboardSequenceNumber() != serial
+                    || IsClipboardFormatAvailable(exclude).is_err()
+                {
+                    return;
+                }
+                if EmptyClipboard().is_ok() {
+                    return;
+                }
+            }
+        }
+        sleep(Duration::from_millis(250));
+    }
+}

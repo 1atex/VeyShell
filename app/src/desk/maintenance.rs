@@ -68,7 +68,7 @@ impl Workspace {
         }
     }
 
-    fn cannot_restart(&self) -> bool {
+    pub(super) fn cannot_restart(&self) -> bool {
         self.tabs
             .iter()
             .any(|t| t.view.busy() || t.session.is_some())
@@ -342,13 +342,12 @@ impl Frame<'_> {
             },
             if welcome { "terminal" } else { "category" },
         );
-        self.small(
-            rect(x + 25., y + 54., 480., 24.),
-            if welcome {
-                tr!("Подключитесь к своему серверу без регистрации в VeyShell.")
-            } else {
-                tr!("Копия содержит профили и настройки без паролей и ключей.")
-            },
+        self.button(
+            rect(x + 18., y + 52., 490., 33.),
+            Cloud(sync::Command::Open),
+            tr!("Синхронизация серверов"),
+            "sync",
+            false,
         );
         let top = if welcome {
             self.text(rect(x + 25., y + 88., 136., 40.), tr!("Язык"));

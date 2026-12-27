@@ -1,0 +1,536 @@
+//! VeyShell sync v1. Keep the wire format aligned with portable/lib/vault.dart.
+//! Only the explicit profile whitelist crosses the encrypted boundary.
+use base64ct::{Base64UrlUnpadded as B64, Encoding};
+use chacha20poly1305::{
+    KeyInit, XChaCha20Poly1305, XNonce,
+    aead::{Aead, Payload},
+};
+use hkdf::Hkdf;
+use serde::{Deserialize, Serialize};
+use sha2::Sha256;
+use std::{collections::HashSet, ffi::c_void, ptr::null_mut, time::Instant};
+use veyra_i18n::tr;
+use windows::{
+    Win32::Networking::WinHttp::*,
+    core::{HRESULT, HSTRING, w},
+};
+use zeroize::Zeroizing;
+
+const DOMAIN: &str = "VeyShell sync v1";
+const MAX_BLOB: usize = 1 << 20;
+const MAX_REV: u64 = 9_999_999_999_999_999; // 16 decimal digits on portable clients
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Profile {
+    pub id: String,
+    pub name: String,
+    pub host: String,
+    pub user: String,
+    pub port: u16,
+    pub group: String,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Book<T> {
+    schema: u8,
+    hosts: T,
+}
+
+fn invalid() -> String {
+    tr!("Не удалось проверить данные синхронизации.").into()
+}
+fn too_large() -> String {
+    tr!("Превышен лимит хранилища.").into()
+}
+fn offline() -> String {
+    tr!("Сервер синхронизации недоступен. Повторите позже.").into()
+}
+fn conflict() -> String {
+    tr!("Версия на сервере изменилась. Сверьте списки перед заменой.").into()
+}
+
+fn valid_text(s: &str, max: usize) -> bool {
+    s.encode_utf16().count() <= max
+        && !s.chars().any(|c| {
+            c.is_control() || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+        })
+}
+
+pub(crate) fn validate(hosts: &[Profile]) -> Result<(), String> {
+    if hosts.len() > 4096 {
+        return Err(too_large());
+    }
+    let mut ids = HashSet::new();
+    let mut names = HashSet::new();
+    for p in hosts {
+        if !(1..=64).contains(&p.id.len())
+            || !p
+                .id
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || b"_-".contains(&c))
+            || !(1..=253).contains(&p.host.len())
+            || !p
+                .host
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || b".:_-".contains(&c))
+            || p.port == 0
+            || p.name
+                .trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}')
+                .is_empty()
+            || !valid_text(&p.name, 80)
+            || !valid_text(&p.group, 256)
+            || p.user.is_empty()
+            || p.user
+                .contains(|c: char| c.is_whitespace() || c == '\u{feff}')
+            || !valid_text(&p.user, 128)
+            || !ids.insert(&p.id)
+            || !names.insert((p.group.to_lowercase(), p.name.to_lowercase()))
+        {
+            return Err(tr!(
+                "Проверьте имена, адреса и логины серверов. Уберите повторы в группах."
+            )
+            .into());
+        }
+    }
+    Ok(())
+}
+
+pub fn new_key() -> Zeroizing<String> {
+    let mut raw = Zeroizing::new([0u8; 32]);
+    getrandom::fill(&mut raw[..]).expect("OS RNG unavailable");
+    let mut key = Zeroizing::new(String::with_capacity(47));
+    key.push_str("vs1.");
+    let mut encoded = Zeroizing::new([0u8; 43]);
+    key.push_str(B64::encode(&raw[..], &mut encoded[..]).expect("32-byte base64url"));
+    key
+}
+
+pub fn new_id() -> String {
+    let mut id = [0; 16];
+    getrandom::fill(&mut id).expect("OS RNG unavailable");
+    B64::encode_string(&id)
+}
+
+struct Keys {
+    id: String,
+    token: Zeroizing<String>,
+    cipher: XChaCha20Poly1305,
+}
+
+impl Keys {
+    fn derive(key: &str) -> Result<Self, String> {
+        let bad_key = || tr!("Проверьте ключ восстановления.").to_string();
+        let code = key
+            .strip_prefix("vs1.")
+            .filter(|s| s.len() == 43)
+            .ok_or_else(bad_key)?;
+        let mut master = Zeroizing::new([0u8; 32]);
+        // Base64ct rejects padding and non-canonical trailing bits.
+        if B64::decode(code, &mut master[..])
+            .map_err(|_| bad_key())?
+            .len()
+            != 32
+        {
+            return Err(bad_key());
+        }
+        let kdf = Hkdf::<Sha256>::new(Some(DOMAIN.as_bytes()), &master[..]);
+        drop(master);
+        let mut raw = Zeroizing::new([0u8; 32]);
+        kdf.expand(b"id", &mut raw[..]).map_err(|_| invalid())?;
+        let id = B64::encode_string(&raw[..]);
+        kdf.expand(b"auth", &mut raw[..]).map_err(|_| invalid())?;
+        let token = Zeroizing::new(B64::encode_string(&raw[..]));
+        kdf.expand(b"content", &mut raw[..])
+            .map_err(|_| invalid())?;
+        let cipher = XChaCha20Poly1305::new_from_slice(&raw[..]).map_err(|_| invalid())?;
+        Ok(Self { id, token, cipher })
+    }
+
+    fn aad(&self, revision: u64) -> String {
+        format!("{DOMAIN}|{}|{revision}", self.id)
+    }
+
+    fn seal(&self, hosts: &[Profile], revision: u64, nonce: [u8; 24]) -> Result<Vec<u8>, String> {
+        validate(hosts)?;
+        let plain =
+            Zeroizing::new(serde_json::to_vec(&Book { schema: 1, hosts }).map_err(|_| invalid())?);
+        if plain.len() + 40 > MAX_BLOB {
+            return Err(too_large());
+        }
+        let ciphertext = self
+            .cipher
+            .encrypt(
+                &XNonce::from(nonce),
+                Payload {
+                    msg: &plain,
+                    aad: self.aad(revision).as_bytes(),
+                },
+            )
+            .map_err(|_| invalid())?;
+        Ok([nonce.as_slice(), &ciphertext].concat())
+    }
+
+    fn open(&self, blob: &[u8], revision: u64) -> Result<Vec<Profile>, String> {
+        if !(40..=MAX_BLOB).contains(&blob.len()) || !(1..=MAX_REV).contains(&revision) {
+            return Err(invalid());
+        }
+        let nonce: [u8; 24] = blob[..24].try_into().map_err(|_| invalid())?;
+        let plain = Zeroizing::new(
+            self.cipher
+                .decrypt(
+                    &XNonce::from(nonce),
+                    Payload {
+                        msg: &blob[24..],
+                        aad: self.aad(revision).as_bytes(),
+                    },
+                )
+                .map_err(|_| invalid())?,
+        );
+        let book: Book<Vec<Profile>> = serde_json::from_slice(&plain).map_err(|_| invalid())?;
+        if book.schema != 1 {
+            return Err(invalid());
+        }
+        validate(&book.hosts)?;
+        Ok(book.hosts)
+    }
+}
+
+pub fn vault_id(key: &str) -> Result<String, String> {
+    Ok(Keys::derive(key)?.id)
+}
+
+pub fn get(key: &str) -> Result<(u64, Vec<Profile>), String> {
+    let keys = Keys::derive(key)?;
+    let (version, blob) = exchange(&keys, Request::Get)?;
+    Ok((version, keys.open(&blob, version)?))
+}
+
+pub fn put(key: &str, expected: u64, hosts: &[Profile]) -> Result<u64, String> {
+    if expected >= MAX_REV {
+        return Err(conflict());
+    }
+    let keys = Keys::derive(key)?;
+    let mut nonce = [0u8; 24];
+    getrandom::fill(&mut nonce).map_err(|_| invalid())?;
+    let body = keys.seal(hosts, expected + 1, nonce)?;
+    let (version, _) = exchange(&keys, Request::Put(expected, &body))?;
+    Ok(version)
+}
+
+pub fn delete(key: &str, expected: u64) -> Result<(), String> {
+    if !(1..=MAX_REV).contains(&expected) {
+        return Err(conflict());
+    }
+    exchange(&Keys::derive(key)?, Request::Delete(expected))?;
+    Ok(())
+}
+
+enum Request<'a> {
+    Get,
+    Put(u64, &'a [u8]),
+    Delete(u64),
+}
+
+struct Handle(*mut c_void);
+impl Handle {
+    fn new(raw: *mut c_void) -> Result<Self, String> {
+        if raw.is_null() {
+            Err(offline())
+        } else {
+            Ok(Self(raw))
+        }
+    }
+
+    fn revision(&self) -> Result<u64, String> {
+        let mut tag = [0u16; 20];
+        let mut index = 0u32;
+        let mut size = size_of_val(&tag) as u32;
+        // WinHTTP counts bytes and excludes the terminator on successful reads.
+        unsafe {
+            WinHttpQueryHeaders(
+                self.0,
+                WINHTTP_QUERY_ETAG,
+                None,
+                Some(tag.as_mut_ptr().cast()),
+                &mut size,
+                &mut index,
+            )
+            .map_err(|_| invalid())?;
+            if size > 36 || !size.is_multiple_of(2) {
+                return Err(invalid());
+            }
+            let value = String::from_utf16(&tag[..size as usize / 2]).map_err(|_| invalid())?;
+            size = size_of_val(&tag) as u32;
+            match WinHttpQueryHeaders(
+                self.0,
+                WINHTTP_QUERY_ETAG,
+                None,
+                Some(tag.as_mut_ptr().cast()),
+                &mut size,
+                &mut index,
+            ) {
+                Err(e) if e.code() == HRESULT::from_win32(ERROR_WINHTTP_HEADER_NOT_FOUND) => {
+                    parse_etag(&value)
+                }
+                _ => Err(invalid()),
+            }
+        }
+    }
+}
+impl Drop for Handle {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = WinHttpCloseHandle(self.0);
+        }
+    }
+}
+
+fn parse_etag(tag: &str) -> Result<u64, String> {
+    let digits = tag
+        .strip_prefix('"')
+        .and_then(|s| s.strip_suffix('"'))
+        .ok_or_else(invalid)?;
+    if !(1..=16).contains(&digits.len())
+        || digits.starts_with('0')
+        || !digits.bytes().all(|b| b.is_ascii_digit())
+    {
+        return Err(invalid());
+    }
+    digits.parse().map_err(|_| invalid())
+}
+
+fn exchange(keys: &Keys, call: Request<'_>) -> Result<(u64, Vec<u8>), String> {
+    let mut headers = Zeroizing::new(Vec::<u16>::with_capacity(256));
+    headers.extend("Cache-Control: no-store\r\nAuthorization: Bearer ".encode_utf16());
+    headers.extend(keys.token.encode_utf16());
+    headers.extend("\r\n".encode_utf16());
+    match call {
+        Request::Get => {}
+        Request::Put(0, _) => headers.extend("If-None-Match: *\r\n".encode_utf16()),
+        Request::Put(v, _) | Request::Delete(v) => {
+            headers.extend(format!("If-Match: \"{v}\"\r\n").encode_utf16())
+        }
+    }
+    let (method, body, want) = match call {
+        Request::Get => (w!("GET"), None, 200),
+        Request::Put(v, data) => {
+            headers.extend("Content-Type: application/octet-stream\r\n".encode_utf16());
+            (w!("PUT"), Some(data), if v == 0 { 201 } else { 200 })
+        }
+        Request::Delete(_) => (w!("DELETE"), None, 204),
+    };
+    let started = Instant::now();
+    let fail = |_: windows::core::Error| offline();
+    // Synchronous handles stay on the worker. WinHTTP validates the certificate
+    // and hostname. Never follow redirects, forward credentials, or reuse cookies.
+    unsafe {
+        let session = Handle::new(WinHttpOpen(
+            w!("VeyShell"),
+            WINHTTP_ACCESS_TYPE_NO_PROXY,
+            None,
+            None,
+            0,
+        ))?;
+        WinHttpSetTimeouts(session.0, 5000, 7000, 10000, 15000).map_err(fail)?;
+        let tls = WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2 | WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_3;
+        WinHttpSetOption(
+            Some(session.0),
+            WINHTTP_OPTION_SECURE_PROTOCOLS,
+            Some(&tls.to_ne_bytes()),
+        )
+        .or_else(|_| {
+            WinHttpSetOption(
+                Some(session.0),
+                WINHTTP_OPTION_SECURE_PROTOCOLS,
+                Some(&WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2.to_ne_bytes()),
+            )
+        })
+        .map_err(fail)?;
+        let conn = Handle::new(WinHttpConnect(session.0, w!("veyshell.tech"), 443, 0))?;
+        let path = HSTRING::from(format!("/sync/v1/vault/{}", keys.id));
+        let req = Handle::new(WinHttpOpenRequest(
+            conn.0,
+            method,
+            &path,
+            None,
+            None,
+            std::ptr::null(),
+            WINHTTP_FLAG_SECURE | WINHTTP_FLAG_REFRESH,
+        ))?;
+        let disabled =
+            WINHTTP_DISABLE_REDIRECTS | WINHTTP_DISABLE_COOKIES | WINHTTP_DISABLE_AUTHENTICATION;
+        WinHttpSetOption(
+            Some(req.0),
+            WINHTTP_OPTION_DISABLE_FEATURE,
+            Some(&disabled.to_ne_bytes()),
+        )
+        .map_err(fail)?;
+        let len = body.map_or(0, |b| b.len() as u32);
+        WinHttpSendRequest(
+            req.0,
+            Some(&headers),
+            body.map(|b| b.as_ptr().cast()),
+            len,
+            len,
+            0,
+        )
+        .map_err(fail)?;
+        drop(headers);
+        WinHttpReceiveResponse(req.0, null_mut()).map_err(fail)?;
+        let mut status = 0u32;
+        WinHttpQueryHeaders(
+            req.0,
+            WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+            None,
+            Some((&raw mut status).cast()),
+            &mut 4u32,
+            null_mut(),
+        )
+        .map_err(fail)?;
+        match status {
+            401 | 404 => return Err(tr!("Хранилище не найдено. Проверьте ключ.").into()),
+            412 => return Err(conflict()),
+            413 => return Err(too_large()),
+            429 => return Err(tr!("Слишком много запросов. Повторите позже.").into()),
+            _ if status != want => return Err(offline()),
+            204 => return Ok((0, Vec::new())),
+            _ => {}
+        }
+        let revision = req.revision()?;
+        if let Request::Put(expected, _) = call {
+            return if revision == expected + 1 {
+                Ok((revision, Vec::new()))
+            } else {
+                Err(conflict())
+            };
+        }
+        let mut blob = Vec::new();
+        let mut chunk = [0u8; 8192];
+        loop {
+            if started.elapsed().as_secs() >= 35 {
+                return Err(offline());
+            }
+            let mut n = 0u32;
+            WinHttpReadData(req.0, chunk.as_mut_ptr().cast(), chunk.len() as u32, &mut n)
+                .map_err(fail)?;
+            if n == 0 {
+                return Ok((revision, blob));
+            }
+            if blob.len() + n as usize > MAX_BLOB {
+                return Err(too_large());
+            }
+            blob.extend_from_slice(&chunk[..n as usize]);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn profile() -> Profile {
+        Profile {
+            id: "AAECAwQFBgcICQoLDA0ODw".into(),
+            name: "Demo".into(),
+            host: "server.example".into(),
+            user: "demo".into(),
+            port: 22,
+            group: "Lab".into(),
+        }
+    }
+
+    #[test]
+    #[ignore = "Creates a disposable vault on veyshell.tech. Run manually."]
+    fn disposable_vault_round_trip() {
+        let key = new_key();
+        let demo = [profile()];
+        let rev = put(&key, 0, &demo).unwrap();
+        let result = std::panic::catch_unwind(|| -> Result<(), String> {
+            let (n, cloud) = get(&key)?;
+            assert!(rev == 1 && n == rev && cloud == demo);
+            let next = put(&key, rev, &[])?;
+            assert_eq!(next, 2);
+            assert_eq!(put(&key, rev, &demo).unwrap_err(), conflict());
+            let (n, cloud) = get(&key)?;
+            assert!(n == next && cloud.is_empty());
+            Ok(())
+        });
+        delete(&key, 2).or_else(|_| delete(&key, 1)).unwrap();
+        result.unwrap().unwrap();
+        assert!(get(&key).is_err());
+    }
+
+    #[test]
+    fn portable_fixture_and_authentication() {
+        // Shared synthetic fixture from portable/windows-bridge/vault_test.go.
+        // Master bytes 00..1f, nonce 00..17, revision 1. No network calls.
+        let master: [u8; 32] = std::array::from_fn(|i| i as u8);
+        let key = format!("vs1.{}", B64::encode_string(&master));
+        let k = Keys::derive(&key).unwrap();
+        assert_eq!(k.id, "zJYu_PKdimuNnX0DccPRHJC4zlieMpf_RFXlrkQXt8I");
+        assert!(k.token.as_str() == "7FEh8F2TKi_x2f708KLKPfwMQ9eew_eZ6705OG0RKCg");
+        let mut data = B64::decode_vec("AAECAwQFBgcICQoLDA0ODxAREhMUFRYX6RHxty6GP6RSr6UZQuyiaBV9vQwowTUwf_ZdlQ8WLIO1c_Z_hWKtB5eO2I3U5mI3xJafVRbavSqWED6f2RlIZuoV4BbIEpFfKcazjIj8gOXLtCXLYgYfNARRst3J6oHahFPZEoggdMiE222ngpf9lJIp7ah5EoDdv71179a9MpjYf6vq3xRyYJy8A-QzraQwO_0").unwrap();
+        let expected = [profile()];
+        assert!(k.open(&data, 1).unwrap() == expected);
+        assert_eq!(
+            k.seal(&expected, 1, std::array::from_fn(|i| i as u8))
+                .unwrap(),
+            data
+        );
+        assert!(k.open(&data, 2).is_err());
+        data[30] ^= 1;
+        assert!(k.open(&data, 1).is_err());
+        assert!(k.open(&data[..39], 1).is_err());
+    }
+
+    #[test]
+    fn strict_codes_and_versions() {
+        let code = new_key();
+        assert_eq!(code.len(), 47);
+        assert_eq!(vault_id(&code).unwrap().len(), 43);
+        assert_eq!(new_id().len(), 22);
+        assert!(vault_id("vs1.invalid").is_err());
+        assert!(vault_id(&format!("vs1.{}B", "A".repeat(42))).is_err());
+        assert_eq!(parse_etag("\"1\"").unwrap(), 1);
+        for value in [
+            "1",
+            "\"0\"",
+            "\"01\"",
+            "\"+2\"",
+            "W/\"3\"",
+            "\"4\", \"5\"",
+            "\"10000000000000000\"",
+        ] {
+            assert!(parse_etag(value).is_err());
+        }
+    }
+
+    #[test]
+    fn profiles_match_portable_limits() {
+        assert!(validate(&[]).is_ok());
+        let mut other = profile();
+        other.id = new_id();
+        other.name = "demo".into();
+        other.group = "LAB".into();
+        assert!(validate(&[profile(), other.clone()]).is_err());
+        other.name = "🦀".repeat(40);
+        assert!(validate(&[profile(), other.clone()]).is_ok());
+        other.name.push('x');
+        assert!(validate(&[other]).is_err());
+        assert!(validate(&[profile(), profile()]).is_err());
+        for host in ["", "a/b", "one\ntwo", "https://server.example"] {
+            assert!(
+                validate(&[Profile {
+                    host: host.into(),
+                    ..profile()
+                }])
+                .is_err()
+            );
+        }
+        let mut value = serde_json::to_value(profile()).unwrap();
+        value["password"] = serde_json::Value::Null;
+        assert!(serde_json::from_value::<Profile>(value).is_err());
+    }
+}

@@ -260,6 +260,7 @@ impl Frame<'_> {
             Panel::SshRoute | Panel::FileMenu(..) | Panel::BookMenu(..) => unreachable!(),
             Panel::Typography => return self.typography_panel(),
             Panel::Background => return self.background_panel(),
+            Panel::Sync => return self.sync_panel(),
             Panel::Maintenance | Panel::Welcome => {
                 return self.manage_panel(panel == Panel::Welcome);
             }
@@ -355,6 +356,7 @@ impl Frame<'_> {
             | Panel::Fleet
             | Panel::KeyPicker(_)
             | Panel::Background
+            | Panel::Sync
             | Panel::Maintenance
             | Panel::Welcome
             | Panel::Archive

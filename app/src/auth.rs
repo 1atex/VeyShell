@@ -3,6 +3,7 @@ mod batch;
 mod keys;
 pub(crate) mod mcp;
 mod password_import;
+pub(crate) mod sync;
 mod vault;
 
 pub use batch::{BatchReport, assign_key, assign_password};

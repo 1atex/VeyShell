@@ -245,6 +245,7 @@ impl Workspace {
                     windows::Win32::UI::WindowsAndMessaging::MB_ICONINFORMATION,
                 );
             }
+            Cloud(op) => self.sync_action(op),
             BackupBook | RestoreBook | CheckRelease | LocalRelease | StartupRelease => {
                 self.maintain(a);
                 if welcome && self.desk.panel == Some(Panel::Maintenance) {

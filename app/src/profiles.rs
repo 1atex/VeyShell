@@ -1,5 +1,6 @@
 use veyra_i18n::tr;
 pub mod badge;
+pub(crate) mod sync;
 use badge::Badge;
 use std::{
     fs::{self, File, OpenOptions},
@@ -114,6 +115,24 @@ fn load(path: &Path) -> io::Result<Vec<Profile>> {
     }
     Ok(entries)
 }
+fn write_rows(file: &mut File, entries: &[Profile]) -> io::Result<()> {
+    for p in entries {
+        writeln!(
+            file,
+            "{}\t{}\t{}\t{}\t{}{}",
+            p.name,
+            p.group,
+            p.host,
+            p.port,
+            p.user,
+            p.badge.suffix()
+        )?
+    }
+    if file.metadata()?.len() > FILE_LIMIT {
+        return Err(io::Error::other(tr!("Список больше 4 МиБ")));
+    }
+    file.sync_all()
+}
 pub struct Book {
     path: PathBuf,
     pub entries: Vec<Profile>,
@@ -130,6 +149,9 @@ impl Book {
         self.persist(entries)
     }
     fn persist(&mut self, entries: Vec<Profile>) -> io::Result<()> {
+        self.persist_with_backup(entries, false)
+    }
+    fn persist_with_backup(&mut self, entries: Vec<Profile>, backup: bool) -> io::Result<()> {
         if entries.len() > MAX || !entries.iter().all(Profile::valid) {
             return Err(io::Error::other(tr!(
                 "Проверьте адрес, порт, имя и группу. Лимит 4096 профилей."
@@ -148,23 +170,14 @@ impl Book {
                     "Список изменился. Откройте приложение заново."
                 )));
             }
-            for p in &entries {
-                writeln!(
-                    file,
-                    "{}\t{}\t{}\t{}\t{}{}",
-                    p.name,
-                    p.group,
-                    p.host,
-                    p.port,
-                    p.user,
-                    p.badge.suffix()
-                )?
-            }
-            if file.metadata()?.len() > FILE_LIMIT {
-                return Err(io::Error::other(tr!("Список больше 4 МиБ")));
-            }
-            file.sync_all()?;
+            write_rows(&mut file, &entries)?;
             drop(file);
+            if backup && !self.entries.is_empty() {
+                // Under the same profiles.tmp lock. Serialize only known profile fields.
+                let mut previous = tempfile::NamedTempFile::new_in(dir)?;
+                write_rows(previous.as_file_mut(), &self.entries)?;
+                previous.persist(dir.join("profiles-before-sync.tsv"))?;
+            }
             if std::env::var_os("LOCALAPPDATA")
                 .is_some_and(|d| PathBuf::from(d).join("Veyra/profiles.tsv") == self.path)
             {
@@ -178,7 +191,10 @@ impl Book {
             let _ = fs::remove_file(temp);
         }
         result?;
-        self.discard_removed_images(&entries);
+        // The pre-sync backup still references the previous custom badges.
+        if !backup {
+            self.discard_removed_images(&entries);
+        }
         self.entries = entries;
         Ok(())
     }

@@ -19,6 +19,7 @@ mod roles;
 mod scene;
 mod server_agent;
 mod snippets;
+mod sync_api;
 mod tabs;
 mod toolbox;
 use desk::transcript;
