@@ -1,7 +1,9 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 
 import 'library.dart';
@@ -13,6 +15,8 @@ import 'ui/servers.dart';
 import 'ui/style.dart';
 import 'ui/sync.dart';
 import 'ui/workspace.dart';
+
+part 'apple.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -100,11 +104,14 @@ class _HomeState extends State<_Home> {
   int page = 0;
   bool loading = true;
   Object? failure;
+  String? _lastHome, _notice;
+  bool? _nativeSync;
 
   @override
   void initState() {
     super.initState();
     book.addListener(_changed);
+    if (Platform.isIOS) _channel.setMethodCallHandler(_handleHome);
     _load();
   }
 
@@ -141,6 +148,7 @@ class _HomeState extends State<_Home> {
   @override
   void dispose() {
     book.removeListener(_changed);
+    if (Platform.isIOS) _channel.setMethodCallHandler(null);
     connecting?.close();
     for (final pair in sessions.values) {
       pair.$2.close();
@@ -221,7 +229,13 @@ class _HomeState extends State<_Home> {
         }),
       );
     } catch (e) {
-      if (current()) context.notify(context.error(e));
+      if (current()) {
+        if (Platform.isIOS) {
+          _notice = context.error(e);
+        } else {
+          context.notify(context.error(e));
+        }
+      }
     } finally {
       if (sessions[host.id]?.$2 != session) session.close();
       if (mounted && connecting == session) setState(() => connecting = null);
@@ -250,6 +264,10 @@ class _HomeState extends State<_Home> {
     final wide = MediaQuery.sizeOf(context).width >= 830;
     final pair = sessions[active];
     final working = page == 1 && pair != null;
+    if (Platform.isIOS)
+      _updateHome(
+        !working && connecting == null && !loading && failure == null,
+      );
     final labels = [
       t('Servers', 'Серверы'),
       t('Terminal', 'Терминал'),
@@ -267,6 +285,7 @@ class _HomeState extends State<_Home> {
         );
         return;
       }
+      if (Platform.isIOS && n != 1) _nativeSync = n == 2;
       setState(() => page = n);
     }
 
@@ -297,6 +316,8 @@ class _HomeState extends State<_Home> {
         toggle: () => setState(() => files = !files),
         disconnect: _disconnect,
       );
+    } else if (Platform.isIOS) {
+      body = const Center(child: CircularProgressIndicator());
     } else if (page == 2) {
       body = SyncPage(book);
     } else {

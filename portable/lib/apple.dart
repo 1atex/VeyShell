@@ -1,0 +1,92 @@
+part of 'main.dart';
+
+const _channel = MethodChannel('tech.veyshell.client/home');
+
+// Never publish a login secret, fingerprint or recovery code in a snapshot.
+// Recovery codes only cross the bridge on explicit create/reveal/join.
+extension _AppleHome on _HomeState {
+  void _updateHome(bool visible) {
+    final state = {
+      'visible': visible,
+      'ru': context.ru,
+      'dark': context.colors.brightness == Brightness.dark,
+      'hosts': [for (final h in book.hosts) h.profile()],
+      'sessions': sessions.keys.toList(),
+      'dirty': book.dirty,
+      'revision': book.revision,
+      'canJoin': book.canJoin,
+      'linked': book.linked,
+      if (visible && _notice != null) 'error': _notice,
+      if (visible && _nativeSync != null) 'sync': _nativeSync,
+    };
+    final stamp = jsonEncode(state);
+    if (_lastHome == stamp) return;
+    _lastHome = stamp;
+    if (visible) {
+      _nativeSync = null;
+      _notice = null;
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(_channel.invokeMethod<void>('state', state));
+    });
+  }
+
+  Future<dynamic> _handleHome(MethodCall call) async {
+    final a = Map<String, dynamic>.from(call.arguments as Map);
+    final id = a['id'] as String? ?? '';
+    Host existing() => book.hosts.firstWhere((h) => h.id == id);
+    try {
+      switch (call.method) {
+        case 'connect':
+          await _connect(existing(), a['sftp'] == true);
+          break;
+        case 'save':
+          if (id.isNotEmpty) existing();
+          final host = Host.fromProfile({
+            ...a,
+            'id': id.isEmpty ? book.newId() : id,
+          });
+          await book.save(host, await book.credentials(host.id));
+          break;
+        case 'remove':
+          await book.remove(existing().id);
+          break;
+        case 'settings':
+          if (context.ru != a['ru']) widget.onLanguage(a['ru'] == true);
+          if ((context.colors.brightness == Brightness.dark) != a['dark'])
+            widget.onTheme();
+          break;
+        case 'create':
+          return await book.createVault();
+        case 'reveal':
+          return await book.recoveryKey();
+        case 'join':
+          await book.joinVault(
+            a['key'] as String,
+            replaceDetached: a['replaceDetached'] == true,
+          );
+          break;
+        case 'push':
+          await book.push();
+          break;
+        case 'pull':
+          await book.pull(discardLocal: a['discardLocal'] == true);
+          break;
+        case 'unlink':
+          await book.unlink();
+          break;
+        case 'deleteVault':
+          await book.deleteVault();
+          break;
+        default:
+          throw const LibraryError('invalid');
+      }
+    } catch (e) {
+      throw PlatformException(
+        code: 'operation',
+        message: mounted ? context.error(e) : null,
+      );
+    }
+    return null;
+  }
+}
