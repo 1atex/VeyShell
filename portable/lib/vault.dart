@@ -171,6 +171,7 @@ class SyncTransport implements VaultTransport {
       req.add(bytes);
     }
     final res = await req.close();
+    if (res.statusCode == 429) throw const LibraryError('rateLimit');
     if (res.statusCode == 404) throw const LibraryError('missing');
     if (res.statusCode == 412) throw const LibraryError('conflict');
     if (res.statusCode == 413) throw const LibraryError('tooLarge');

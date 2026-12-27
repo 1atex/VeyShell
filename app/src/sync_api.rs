@@ -393,7 +393,11 @@ fn exchange(keys: &Keys, call: Request<'_>) -> Result<(u64, Vec<u8>), String> {
             401 | 404 => return Err(tr!("Хранилище не найдено. Проверьте ключ.").into()),
             412 => return Err(conflict()),
             413 => return Err(too_large()),
-            429 => return Err(tr!("Слишком много запросов. Повторите позже.").into()),
+            429 => {
+                return Err(
+                    tr!("Достигнут лимит создания хранилищ. Повторите отправку через час.").into(),
+                );
+            }
             _ if status != want => return Err(offline()),
             204 => return Ok((0, Vec::new())),
             _ => {}

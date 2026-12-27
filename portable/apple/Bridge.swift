@@ -75,6 +75,12 @@ final class VeyModel: ObservableObject {
         }
         if let message = data["error"] as? String { error = message }
         if let sync = data["sync"] as? Bool { syncPage = sync }
+        #if targetEnvironment(simulator) && DEBUG
+        if showHome && screen == nil && ProcessInfo.processInfo.arguments.contains("--preview-sync") {
+            syncPage = true
+            ru = true
+        }
+        #endif
         if showHome {
             attach()
         } else if let screen {

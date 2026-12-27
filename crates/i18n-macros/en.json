@@ -2530,5 +2530,6 @@
   "Создать хранилище": "Create vault",
   "Сверить": "Review",
   "Ключ восстановления": "Recovery key",
-  "Для входа на серверы понадобятся локальные пароли или SSH-ключи.": "Use local passwords or SSH keys to connect to these servers."
+  "Для входа на серверы понадобятся локальные пароли или SSH-ключи.": "Use local passwords or SSH keys to connect to these servers.",
+  "Достигнут лимит создания хранилищ. Повторите отправку через час.": "Vault creation limit reached. Retry the upload in an hour."
 }

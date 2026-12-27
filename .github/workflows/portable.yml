@@ -45,6 +45,12 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev libsecret-1-dev libjsoncpp-dev xvfb dbus-x11
+      - name: Start iPhone simulator while compiling
+        if: matrix.platform == 'ios'
+        run: |
+          phone=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(d["udid"] for r,g in sorted(json.load(sys.stdin)["devices"].items(),reverse=True) if ".iOS-" in r for d in g if d["name"].startswith("iPhone")))')
+          echo "$phone" > "$RUNNER_TEMP/phone-id"
+          xcrun simctl boot "$phone" || xcrun simctl bootstatus "$phone" -b
       - name: Generate the platform runner
         run: |
           python3 -m venv "$RUNNER_TEMP/runner-venv"
@@ -109,7 +115,7 @@ jobs:
         if: matrix.platform == 'ios'
         timeout-minutes: 13
         run: |
-          phone=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(d["udid"] for r,g in sorted(json.load(sys.stdin)["devices"].items(),reverse=True) if ".iOS-" in r for d in g if d["name"].startswith("iPhone")))')
+          phone=$(cat "$RUNNER_TEMP/phone-id")
           xcrun simctl bootstatus "$phone" -b
           app=build/ios/iphonesimulator/Runner.app
           xcrun simctl install "$phone" "$app"
@@ -118,11 +124,18 @@ jobs:
           sleep 45
           kill -0 "${launch##* }"
           xcrun simctl io "$phone" screenshot "$RUNNER_TEMP/phone.png"
+          xcrun simctl terminate "$phone" "$bundle_id"
+          launch=$(xcrun simctl launch "$phone" "$bundle_id" --preview-sync)
+          sleep 20
+          kill -0 "${launch##* }"
+          xcrun simctl io "$phone" screenshot "$RUNNER_TEMP/phone-sync.png"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: matrix.platform == 'ios'
         with:
           name: iPhone-simulator-screen
-          path: ${{ runner.temp }}/phone.png
+          path: |
+            ${{ runner.temp }}/phone.png
+            ${{ runner.temp }}/phone-sync.png
           retention-days: 14
   windows-bridge:
     name: Windows profile bridge

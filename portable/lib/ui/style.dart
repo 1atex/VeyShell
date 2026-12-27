@@ -20,6 +20,10 @@ extension Labels on BuildContext {
         'The remote copy changed. Check both versions before replacing your local copy.',
         'Данные на сервере изменились. Сверьте обе версии перед заменой локальной копии.',
       ),
+      'rateLimit' => tr(
+        'Vault creation limit reached. Retry the upload in an hour.',
+        'Достигнут лимит создания хранилищ. Повторите отправку через час.',
+      ),
       'offline' => tr(
         'Cannot reach the sync server.',
         'Сервер синхронизации недоступен.',
