@@ -116,28 +116,30 @@ impl Frame<'_> {
                 p.fg,
             );
         }
-        let wide = r.w >= 724.;
-        for (i, (action, title, icon)) in [
-            (Cloud(sync::Command::Open), tr!("Синхронизация"), "sync"),
-            (Viewer, tr!("Просмотр"), "folder"),
-            (AiSettings, tr!("Ключ ИИ"), "key"),
-            (Show(Panel::Maintenance), tr!("Книга"), "category"),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let step = if wide {
-                if r.w > 735. { 146. } else { 135. }
-            } else {
-                53.
-            };
+        let wide = r.w >= 752.;
+        let step = if wide { 134. } else { 53. };
+        // Leave room for the Russian sync label and the trailing icon.
+        let extra = if wide { 36. } else { 0. };
+        let mut left = end + 6. - 4. * step - extra;
+        for (action, title, icon, width) in [
+            (
+                Cloud(sync::Command::Open),
+                tr!("Синхронизация"),
+                "sync",
+                step + extra,
+            ),
+            (Viewer, tr!("Просмотр"), "folder", step),
+            (AiSettings, tr!("Ключ ИИ"), "key", step),
+            (Show(Panel::Maintenance), tr!("Книга"), "category", step),
+        ] {
             self.button(
-                rect(end + 6. - (4 - i) as f32 * step, r.y + 4., step - 6., 40.),
+                rect(left, r.y + 4., width - 6., 40.),
                 action,
                 if wide { title } else { "" },
                 icon,
                 false,
-            )
+            );
+            left += width;
         }
         let tabs = rect(x, r.y + 59., r.w.min(744.), 42.);
         self.segments(
