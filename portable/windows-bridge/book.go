@@ -79,11 +79,20 @@ func windowsBook(data []byte, previous book) (book, error) {
 		return book{}, badBook
 	}
 	b := book{Schema: 1}
-	byEndpoint := map[string][]profile{}
-	endpoint := func(p profile) string { return fmt.Sprintf("%s\t%s\t%d", p.Host, p.User, p.Port) }
+	type endpoint struct {
+		host, user string
+		port       int
+	}
+	key := func(p profile) endpoint { return endpoint{p.Host, p.User, p.Port} }
+	previousIDs := map[endpoint][]string{}
+	localCount := map[endpoint]int{}
+	exact := map[profile]string{}
 	for _, p := range previous.Hosts {
-		k := endpoint(p)
-		byEndpoint[k] = append(byEndpoint[k], p)
+		k := key(p)
+		previousIDs[k] = append(previousIDs[k], p.ID)
+		id := p.ID
+		p.ID = ""
+		exact[p] = id
 	}
 	for _, line := range strings.Split(strings.TrimSuffix(string(data), "\n"), "\n") {
 		fields := strings.Split(strings.TrimSuffix(line, "\r"), "\t")
@@ -95,20 +104,24 @@ func windowsBook(data []byte, previous book) (book, error) {
 			return book{}, badBook
 		}
 		p := profile{Name: fields[0], Group: fields[1], Host: fields[2], Port: port, User: fields[4]}
-		k := endpoint(p)
-		for i, old := range byEndpoint[k] {
-			if old.Name == p.Name && old.Group == p.Group {
-				p.ID = old.ID
-				byEndpoint[k] = append(byEndpoint[k][:i], byEndpoint[k][i+1:]...)
-				break
-			}
+		localCount[key(p)]++
+		b.Hosts = append(b.Hosts, p)
+	}
+	// A rename or group move is unambiguous only for a one-to-one
+	// endpoint match. Aliases require exact matches regardless of row order.
+	for i := range b.Hosts {
+		p := &b.Hosts[i]
+		k := key(*p)
+		if ids := previousIDs[k]; len(ids) == 1 && localCount[k] == 1 {
+			p.ID = ids[0]
+		} else {
+			p.ID = exact[*p]
 		}
 		if p.ID == "" {
 			var r [16]byte
 			rand.Read(r[:])
 			p.ID = b64.EncodeToString(r[:])
 		}
-		b.Hosts = append(b.Hosts, p)
 	}
 	return b, b.validate()
 }

@@ -42,14 +42,19 @@ class DeviceStore implements LocalStore {
   }
 
   String? _last;
+  // Keep the process lock across a remote request and its local commit.
+  // Closing a second descriptor on Linux would drop the process lock.
+  RandomAccessFile? _lease;
   Future<T> locked<T>(Future<T> Function(File) op) async {
     final f = await file();
+    if (_lease != null) return op(f);
     final lk = await File(f.path + '.lock').open(mode: FileMode.append);
     try {
       await lk.lock();
+      if (Platform.isLinux) _lease = lk;
       return await op(f);
     } finally {
-      await lk.close();
+      if (_lease == null) await lk.close();
     }
   }
 
@@ -97,6 +102,9 @@ class HostLibrary extends ChangeNotifier {
       _transport = transport ?? SyncTransport();
   Map<String, _Entry> _entries = {};
   String? _code;
+  String? _detachedId;
+  int _lastRevision = 0;
+  bool get canJoin => !linked && (_entries.isEmpty || _detachedId != null);
   int _revision = 0;
   bool _dirty = false, _busy = false, _ready = false;
   bool get dirty => _dirty;
@@ -141,6 +149,8 @@ class HostLibrary extends ChangeNotifier {
     }
     _entries = records;
     _code = data?['code'];
+    _detachedId = data?['detachedId'];
+    _lastRevision = data?['lastRevision'] ?? 0;
     _revision = data?['revision'] ?? 0;
     _dirty = data?['dirty'] ?? false;
     _ready = true;
@@ -151,12 +161,21 @@ class HostLibrary extends ChangeNotifier {
     Map<String, _Entry> entries,
     String? code,
     int rev,
-    bool changed,
-  ) async {
+    bool changed, {
+    String? detach,
+  }) async {
+    final previous = code != null ? null : detach ?? _detachedId;
+    final floor = previous == null
+        ? 0
+        : detach == null
+        ? _lastRevision
+        : revision;
     validateHosts(entries.values.map((e) => e.host).toList());
     await _local.write({
       'schema': 1,
       'code': code,
+      'detachedId': previous,
+      'lastRevision': floor,
       'revision': rev,
       'dirty': changed,
       'entries': [
@@ -172,6 +191,8 @@ class HostLibrary extends ChangeNotifier {
     });
     _entries = entries;
     _code = code;
+    _detachedId = previous;
+    _lastRevision = floor;
     _revision = rev;
     _dirty = changed;
     notifyListeners();
@@ -236,15 +257,23 @@ class HostLibrary extends ChangeNotifier {
     return code;
   });
 
-  Future<void> joinVault(String key) => _run(() async {
-    if (linked || _entries.isNotEmpty) throw const LibraryError('notEmpty');
-    await _download(key.trim());
-  });
+  Future<void> joinVault(String key, {bool replaceDetached = false}) =>
+      _run(() async {
+        if (!canJoin || (_entries.isNotEmpty && !replaceDetached))
+          throw const LibraryError('notEmpty');
+        await _download(key.trim());
+      });
 
   Future<void> _download(String code) async {
     final keys = await VaultKeys.derive(code);
+    if (!linked && _entries.isNotEmpty && keys.id != _detachedId) {
+      throw const LibraryError('notEmpty');
+    }
     final (rev, blob) = await _transport.request(keys, 'GET');
-    if (rev < revision || rev < 1) throw const LibraryError('conflict');
+    if (rev < revision ||
+        rev < 1 ||
+        (keys.id == _detachedId && rev < _lastRevision))
+      throw const LibraryError('conflict');
     final list = await keys.decrypt(blob, rev);
     final updated = <String, _Entry>{};
     for (final h in list) {
@@ -268,7 +297,10 @@ class HostLibrary extends ChangeNotifier {
     await _transport.request(keys, 'PUT', expected: revision, bytes: bytes);
     await _commit(_entries, _code, revision + 1, false);
   });
-  Future<void> unlink() => _run(() => _commit(_entries, null, 0, false));
+  Future<void> unlink() => _run(() async {
+    final keys = await VaultKeys.derive(_linkedCode);
+    await _commit(_entries, null, 0, false, detach: keys.id);
+  });
   Future<void> deleteVault() => _run(() async {
     if (revision == 0) throw const LibraryError('conflict');
     await _transport.request(

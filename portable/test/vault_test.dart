@@ -250,6 +250,27 @@ void main() {
         restart.joinVault(await a.recoveryKey()),
         code('notEmpty'),
       );
+      final again = HostLibrary(local: local, transport: remote);
+      await again.load();
+      expect(again.canJoin, isTrue);
+      await expectLater(again.recoveryKey(), code('missing'));
+      await expectLater(
+        again.joinVault(newRecoveryKey(), replaceDetached: true),
+        code('notEmpty'),
+      );
+      final key = await a.recoveryKey();
+      await again.joinVault(key, replaceDetached: true);
+      expect((await again.credentials('a')).password, fake.password);
+      final old = remote.data;
+      await again.push();
+      await again.unlink();
+      remote.n = 1;
+      remote.data = old;
+      await expectLater(
+        again.joinVault(key, replaceDetached: true),
+        code('conflict'),
+      );
+      expect(again.linked, isFalse);
     },
   );
 }

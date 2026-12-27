@@ -105,6 +105,8 @@ class DemoBook extends ChangeNotifier implements HostLibrary {
   @override
   bool get linked => false;
   @override
+  bool get canJoin => hosts.isEmpty;
+  @override
   Future<Credentials> credentials(String id) async => const Credentials();
   @override
   Future<void> save(Host host, Credentials credentials) async {

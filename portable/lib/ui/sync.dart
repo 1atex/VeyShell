@@ -107,8 +107,22 @@ class _SyncPageState extends State<SyncPage> {
         );
       },
     );
-    if (mounted && key != null && key.isNotEmpty)
-      await run(() => book.joinVault(key), success);
+    if (!mounted || key == null || key.isEmpty) return;
+    final replace = book.hosts.isNotEmpty;
+    if (replace &&
+        !await confirm(
+          context,
+          t('Reconnect this device?', 'Подключить устройство снова?'),
+          t(
+            'Only the previous vault can be linked. Its contents will replace this list. Local changes and credentials for removed servers will be lost.',
+            'Можно вернуть только прежнее хранилище. Его содержимое заменит этот список. Локальные изменения и данные входа удалённых серверов будут потеряны.',
+          ),
+          t('Replace list', 'Заменить список'),
+          destructive: true,
+        ))
+      return;
+    if (mounted)
+      await run(() => book.joinVault(key, replaceDetached: replace), success);
   }
 
   @override
@@ -223,11 +237,11 @@ class _SyncPageState extends State<SyncPage> {
                         primary: true,
                       ),
                       OutlinedButton.icon(
-                        onPressed: busy || book.hosts.isNotEmpty ? null : join,
+                        onPressed: busy || !book.canJoin ? null : join,
                         icon: const Icon(Icons.link),
                         label: Text(t('Link with key', 'Подключить по ключу')),
                       ),
-                      if (book.hosts.isNotEmpty)
+                      if (!book.canJoin)
                         Text(
                           t(
                             'A recovery key can only be imported into an empty list.',

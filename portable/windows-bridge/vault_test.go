@@ -110,6 +110,50 @@ func TestProfiles(t *testing.T) {
 	}
 }
 
+func TestWindowsProfileIdentity(t *testing.T) {
+	first := profile{ID: "one", Name: "Demo", Group: "Lab", Host: "server.example", Port: 22, User: "demo"}
+	second := first
+	second.ID, second.Name = "two", "Alias"
+	const suffix = "\tserver.example\t22\tdemo"
+	const original = "Demo\tLab" + suffix
+	const alias = "Alias\tLab" + suffix
+	const renamed = "Other\tLab" + suffix
+	for _, tc := range []struct {
+		name string
+		old  []profile
+		rows []string
+		want []string // Empty denotes a fresh ID.
+	}{
+		{"rename", []profile{first}, []string{renamed}, []string{"one"}},
+		{"move", []profile{first}, []string{"Demo\tNew" + suffix}, []string{"one"}},
+		{"rename and move", []profile{first}, []string{"Other\tNew" + suffix}, []string{"one"}},
+		{"changed user", []profile{first}, []string{renamed + "2"}, []string{""}},
+		{"two aliases reordered", []profile{first, second}, []string{alias, original}, []string{"two", "one"}},
+		{"one new alias first", []profile{first}, []string{alias, original}, []string{"", "one"}},
+		{"two aliases renamed", []profile{first, second}, []string{renamed, "Third\tLab" + suffix}, []string{"", ""}},
+		{"one alias renamed", []profile{first, second}, []string{original, renamed}, []string{"one", ""}},
+		{"ambiguous consolidation", []profile{first, second}, []string{renamed}, []string{""}},
+		{"removed other alias", []profile{first, second}, []string{alias}, []string{"two"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := windowsBook([]byte(strings.Join(tc.rows, "\n")), book{Schema: 1, Hosts: tc.old})
+			if err != nil || len(got.Hosts) != len(tc.want) {
+				t.Fatalf("conversion failed: %v", err)
+			}
+			for i, p := range got.Hosts {
+				if tc.want[i] == "" {
+					id, err := b64.DecodeString(p.ID)
+					if err != nil || len(id) != 16 {
+						t.Fatalf("expected a fresh ID for row %d", i)
+					}
+				} else if p.ID != tc.want[i] {
+					t.Fatalf("row %d: wanted %s, got %s", i, tc.want[i], p.ID)
+				}
+			}
+		})
+	}
+}
+
 type mock func(*http.Request) (*http.Response, error)
 
 func TestIsolatedWindowsBook(t *testing.T) {
