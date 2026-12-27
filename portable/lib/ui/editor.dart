@@ -80,6 +80,9 @@ class _ProfileEditorState extends State<ProfileEditor> {
       final secret = old == null || changed
           ? const Credentials()
           : await widget.library.credentials(old.id);
+      if (old != null && !widget.library.hosts.contains(old)) {
+        throw const LibraryError('staleEditor');
+      }
       await widget.library.save(profile, secret);
       if (mounted) Navigator.pop(context, profile);
     } catch (e) {

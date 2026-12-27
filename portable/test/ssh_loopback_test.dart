@@ -54,21 +54,24 @@ void main() {
       final session = SshSession();
       addTearDown(session.close);
       final remoteVault = Remote();
-      final sourceBook = HostLibrary(local:Memory(),transport:remoteVault);
-      final dest = HostLibrary(local:Memory(),transport:remoteVault);
+      final sourceBook = HostLibrary(local: Memory(), transport: remoteVault);
+      final dest = HostLibrary(local: Memory(), transport: remoteVault);
       await sourceBook.load();
       await dest.load();
       await sourceBook.save(host(null), password);
-      await sourceBook.pin('fixture',pin);
-      await dest.joinVault(await sourceBook.createVault(share:true),share:true);
-      expect(dest.hosts.single.fingerprint,isNull);
+      await sourceBook.pin('fixture', pin);
+      await dest.joinVault(
+        await sourceBook.createVault(share: true),
+        share: true,
+      );
+      expect(dest.hosts.single.fingerprint, isNull);
       var prompts = 0;
       await session.connect(
         dest.hosts.single,
         await dest.credentials('fixture'),
         confirmHostKey: (key) async {
           prompts++;
-          await dest.pin('fixture',key);
+          await dest.pin('fixture', key);
           return key == pin;
         },
       );
@@ -138,7 +141,7 @@ void main() {
         ),
       );
       await sourceBook.push();
-      await dest.pull(discardLocal:true);
+      await dest.pull(discardLocal: true);
       await keyed.connect(
         dest.hosts.single,
         await dest.credentials('fixture'),

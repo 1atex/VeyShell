@@ -72,6 +72,9 @@ class _ServersState extends State<Servers> {
       return;
     if (!mounted) return;
     try {
+      if (!widget.book.hosts.contains(host)) {
+        throw const LibraryError('staleEditor');
+      }
       if (remove) {
         await widget.book.remove(host.id);
       } else {

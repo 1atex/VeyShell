@@ -68,8 +68,12 @@ class DeviceStore implements LocalStore {
     if (await f.length() > 16 * maxBlob) throw const LibraryError('storage');
     final bytes = await f.readAsBytes();
     final clear = await unseal(bytes, await key(true), _slot);
-    _last = encodeKey(bytes.take(24).toList());
-    return jsonDecode(utf8.decode(clear)) as Map<String, dynamic>;
+    try {
+      _last = encodeKey(bytes.take(24).toList());
+      return jsonDecode(utf8.decode(clear)) as Map<String, dynamic>;
+    } finally {
+      clear.fillRange(0, clear.length, 0);
+    }
   });
   @override
   Future<void> write(Map<String, dynamic> data) => locked((f) async {
@@ -79,8 +83,14 @@ class DeviceStore implements LocalStore {
         : null;
     if (_last != disk) throw const LibraryError('storage');
     final clear = utf8.encode(jsonEncode(data));
-    if (clear.length + 40 > 16 * maxBlob) throw const LibraryError('tooLarge');
-    final blob = await seal(clear, await key(exists), _slot);
+    final List<int> blob;
+    try {
+      if (clear.length + 40 > 16 * maxBlob)
+        throw const LibraryError('tooLarge');
+      blob = await seal(clear, await key(exists), _slot);
+    } finally {
+      clear.fillRange(0, clear.length, 0);
+    }
     final tmp = File(f.path + '.' + encodeKey(randomBytes(12)));
     await tmp.create(exclusive: true);
     try {

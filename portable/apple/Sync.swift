@@ -20,6 +20,8 @@ struct VeySync: View {
     @State private var pending: Operation?
     @State private var sheet: KeySheet?
     @State private var key = ""
+    @State private var scanOptions = false
+    @State private var scanSecrets = false
     @State private var copied = false
     @State private var withSecrets = false
     @State private var replace = false
@@ -84,6 +86,7 @@ struct VeySync: View {
                 VeyScanner(model: model, join: { code in
                     guard sheet == .scan, model.canJoin, model.hosts.isEmpty else { sheet = nil; return }
                     key = code
+                    withSecrets = scanSecrets
                     requestJoin()
                 }, close: { sheet = nil })
             } else {
@@ -147,7 +150,23 @@ struct VeySync: View {
                 }
                 Text(linkHint).font(.subheadline).foregroundColor(muted)
                 if model.canJoin {
-                    if model.hosts.isEmpty { action(.scan, "qrcode.viewfinder", primary: true) }
+                    if model.hosts.isEmpty {
+                        control(title(.scan), "qrcode.viewfinder", primary: true) { scanOptions = true }
+                            .confirmationDialog(tr("What should sync?", "Что синхронизировать?"),
+                                                isPresented: $scanOptions, titleVisibility: .visible) {
+                                Button(tr("Servers, passwords and keys", "Серверы, пароли и ключи")) {
+                                    scanSecrets = true
+                                    run(.scan)
+                                }
+                                Button(tr("Servers only", "Только серверы")) {
+                                    scanSecrets = false
+                                    run(.scan)
+                                }
+                                Button(cancel, role: .cancel) {}
+                            } message: {
+                                Text(tr("Scan your own computer to start automatic sync. ", "Сканируйте код со своего компьютера для автообмена. ") + access)
+                            }
+                    }
                     control(tr("Enter recovery key", "Ввести ключ восстановления"), "key",
                             primary: !model.hosts.isEmpty) {
                         key = ""

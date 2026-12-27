@@ -263,7 +263,9 @@ class _FilesPaneState extends State<FilesPane> {
                                       : e.isLink
                                       ? Icons.link
                                       : Icons.insert_drive_file_outlined,
-                                  color:folder ? context.colors.primary : context.colors.secondary,
+                                  color: folder
+                                      ? context.colors.primary
+                                      : context.colors.secondary,
                                   size: 20,
                                 ),
                                 title: Text(

@@ -216,6 +216,146 @@ void main() {
     expect(b.revision, 2);
   });
   test(
+    'opt-in shares encrypted logins only, opt-out cannot downgrade a vault',
+    () async {
+      const secret = Credentials(password: 'synthetic-0-code');
+      await a.save(demo, secret);
+      final key = await a.createVault(share: true);
+      final keys = await VaultKeys.derive(key);
+      expect(latin1.decode(remote.data!), isNot(contains(secret.password)));
+      final copy = await keys.open(remote.data!, 1);
+      expect(copy.hosts.single.fingerprint, isNull);
+      expect(copy.secrets!['a']!.password, secret.password);
+      await b.joinVault(key);
+      expect(b.syncSecrets, isFalse);
+      expect(b.remoteSecrets, isTrue);
+      expect((await b.credentials('a')).empty, isTrue);
+      await expectLater(b.push(force: true), code('secretsRequired'));
+      await b.setSecrets(true);
+      await expectLater(b.push(), code('conflict'));
+      await b.pull(discardLocal: true);
+      expect((await b.credentials('a')).password, secret.password);
+      await b.setSecrets(false);
+      await expectLater(b.push(), code('secretsRequired'));
+      expect(remote.n, 1);
+      expect((await b.credentials('a')).password, secret.password);
+      await a.theme('amber');
+      final restarted = HostLibrary(local: local, transport: remote);
+      await restarted.load();
+      expect(restarted.palette, 'amber');
+      expect(restarted.autoSync, isTrue);
+      expect(restarted.syncSecrets, isTrue);
+      expect(restarted.remoteSecrets, isTrue);
+      await expectLater(restarted.theme('other'), code('invalid'));
+    },
+  );
+
+  test(
+    'foreground poll: concurrent edits pause, resolution is revision bound',
+    () async {
+      await b.joinVault(await a.createVault());
+      await a.save(demo.copyWith(name: 'Desktop'), fake);
+      await b.save(demo.copyWith(name: 'Mobile'), const Credentials());
+      await b.syncNow();
+      expect(remote.n, 1);
+      await a.push();
+      b.watch(true);
+      addTearDown(b.dispose);
+      await b.syncNow();
+      expect(b.syncConflict, isTrue);
+      expect(b.hosts.single.name, 'Mobile');
+      expect(remote.n, 2);
+      await a.push();
+      await expectLater(b.push(force: true), code('conflict'));
+      expect(remote.n, 3);
+      await b.push(force: true);
+      expect(remote.n, 4);
+      expect(b.syncConflict, isFalse);
+      await a.pull();
+      expect(a.hosts.single.name, 'Mobile');
+      await b.setAuto(false);
+      await b.remove('a');
+      await b.syncNow();
+      expect(remote.n, 4);
+      await b.setAuto(true);
+      await b.syncNow();
+      expect(remote.n, 5);
+      expect(b.dirty, isFalse);
+    },
+  );
+
+  test('automatic pull does not discard local credentials or pins', () async {
+    await b.joinVault(await a.createVault());
+    await b.save(demo.copyWith(name: 'Renamed'), const Credentials());
+    await b.push();
+    a.watch(true);
+    addTearDown(a.dispose);
+    await a.syncNow();
+    expect(a.revision, 2);
+    expect(a.hosts.single.name, 'Renamed');
+    expect(a.hosts.single.fingerprint, 'fixture');
+    await b.remove('a');
+    await b.push();
+    await a.syncNow();
+    expect(a.syncConflict, isTrue);
+    expect((await a.credentials('a')).sameAs(fake), isTrue);
+    await a.pull(discardLocal: true);
+    expect(a.hosts, isEmpty);
+    expect(a.syncConflict, isFalse);
+  });
+
+  testWidgets(
+    'automatic sync resumes, debounces edits and pauses when hidden',
+    (tester) async {
+      await b.joinVault(await a.createVault());
+      await b.save(demo.copyWith(name: 'Initial sync'), const Credentials());
+      await b.push();
+      a.watch(true);
+      try {
+        await tester.pump(Duration.zero);
+        expect(a.hosts.single.name, 'Initial sync');
+        await a.save(demo.copyWith(name: 'First'), fake);
+        await tester.pump(const Duration(seconds: 1));
+        await a.save(demo.copyWith(name: 'Second'), fake);
+        await tester.pump(const Duration(seconds: 1));
+        expect(remote.n, 2);
+        await tester.pump(const Duration(seconds: 1));
+        expect(remote.n, 3);
+        await b.pull();
+        expect(b.hosts.single.name, 'Second');
+        await b.save(demo.copyWith(name: 'Periodic'), const Credentials());
+        await b.push();
+        await tester.pump(const Duration(seconds: 60));
+        expect(a.hosts.single.name, 'Periodic');
+        a.watch(false);
+        await a.save(demo, fake);
+        await tester.pump(const Duration(minutes: 2));
+        expect(remote.n, 4);
+        a.watch(true);
+        await tester.pump(Duration.zero);
+        expect(remote.n, 5);
+      } finally {
+        a.watch(false);
+      }
+    },
+  );
+  test('v1 metadata stays secret-free, malformed v2 is rejected', () async {
+    final keys = await VaultKeys.derive(newRecoveryKey());
+    expect((await keys.open(await keys.encrypt([demo], 1), 1)).secrets, isNull);
+    for (final c in [
+      fake,
+      const Credentials(passphrase: 'orphan'),
+      const Credentials(password: 'bad\x00value'),
+      Credentials(password: 'x' * 2561),
+    ]) {
+      await expectLater(
+        keys.encrypt([demo], 2, secrets: {'a': c}),
+        code('secretFormat'),
+      );
+    }
+    await expectLater(keys.encrypt([demo], 2, secrets: {}), code('invalid'));
+  });
+  test(
     'storage failure, duplicate names, lost create acknowledgement and recovery',
     () async {
       local.locked = true;

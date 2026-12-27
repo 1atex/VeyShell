@@ -56,6 +56,10 @@ extension Labels on BuildContext {
         'There are unsent changes on this device.',
         'На этом устройстве есть неотправленные изменения.',
       ),
+      'staleEditor' => tr(
+        'This profile changed while you were editing. Reopen it and try again.',
+        'Профиль изменился во время редактирования. Откройте его заново.',
+      ),
       'duplicate' => tr(
         'This entry already exists.',
         'Такая запись уже существует.',

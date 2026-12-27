@@ -11,10 +11,13 @@ import 'files.dart';
 import 'style.dart';
 
 TerminalTheme terminalPalette(ColorScheme colors) => TerminalTheme(
-  cursor: colors.brightness == Brightness.dark ? colors.primary : const Color(0xffadc5dc),
+  cursor: colors.brightness == Brightness.dark
+      ? colors.primary
+      : const Color(0xffadc5dc),
   selection: colors.secondary.withAlpha(94),
   background: colors.brightness == Brightness.dark
-      ? Color.lerp(colors.surface,Colors.black,.16)! : const Color(0xff101621),
+      ? Color.lerp(colors.surface, Colors.black, .16)!
+      : const Color(0xff101621),
   foreground: Color(0xffd9dfe6),
   black: Color(0xff171b20),
   red: Color(0xffefa8a5),
@@ -188,11 +191,19 @@ class _WorkspaceState extends State<Workspace> {
             if (!short || (showFiles && box.maxHeight >= 100))
               Row(
                 children: [
-                  if (wide) Padding(
-                    padding: const EdgeInsets.only(left:4,right:4),
-                    child:CircleAvatar(radius:20,backgroundColor:c.colors.primaryContainer,
-                      child:Icon(Icons.terminal,size:20,color:c.colors.primary)),
-                  ),
+                  if (wide)
+                    Padding(
+                      padding: const EdgeInsets.only(left: 4, right: 4),
+                      child: CircleAvatar(
+                        radius: 20,
+                        backgroundColor: c.colors.primaryContainer,
+                        child: Icon(
+                          Icons.terminal,
+                          size: 20,
+                          color: c.colors.primary,
+                        ),
+                      ),
+                    ),
                   Expanded(
                     child: Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 8),

@@ -143,16 +143,14 @@ class _HomeState extends State<_Home> {
   }
 
   void _changed() {
+    final latest = {for (final h in book.hosts) h.id: h};
     for (final entry in sessions.values.toList()) {
       final old = entry.$1;
-      if (!book.hosts.any(
-        (h) =>
-            h.id == old.id &&
-            h.host == old.host &&
-            h.port == old.port &&
-            h.user == old.user,
-      )) {
+      final h = latest[old.id];
+      if (h == null || !h.sameEndpoint(old)) {
         _drop(old.id);
+      } else {
+        sessions[old.id] = (h, entry.$2);
       }
     }
     setState(() {});
