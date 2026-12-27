@@ -107,7 +107,7 @@ jobs:
           retention-days: 14
       - name: Launch VeyShell on a simulated iPhone
         if: matrix.platform == 'ios'
-        timeout-minutes: 8
+        timeout-minutes: 13
         run: |
           phone=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(d["udid"] for r,g in sorted(json.load(sys.stdin)["devices"].items(),reverse=True) if ".iOS-" in r for d in g if d["name"].startswith("iPhone")))')
           xcrun simctl bootstatus "$phone" -b
@@ -115,7 +115,7 @@ jobs:
           xcrun simctl install "$phone" "$app"
           bundle_id=$(plutil -extract CFBundleIdentifier raw "$app/Info.plist")
           launch=$(xcrun simctl launch "$phone" "$bundle_id")
-          sleep 12
+          sleep 45
           kill -0 "${launch##* }"
           xcrun simctl io "$phone" screenshot "$RUNNER_TEMP/phone.png"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9

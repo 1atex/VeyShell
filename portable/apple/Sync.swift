@@ -39,9 +39,9 @@ struct VeySync: View {
 
     private var ink: Color { shade(0xd9dfe6, 0x262e35) }
     private var muted: Color { shade(0xb2bdca, 0x4b565f) }
-    private var accent: Color { shade(0xadc5dc, 0x355470) }
-    private var surface: Color { shade(0x171b20, 0xf1f0eb) }
-    private var panel: Color { shade(0x232930, 0xfaf9f5) }
+    private var accent: Color { shade(0x69e3c4, 0x007360) }
+    private var surface: Color { shade(0x0d1320, 0xf2f5fa) }
+    private var panel: Color { shade(0x192333, 0xffffff) }
     private var warning: Color { shade(0xffb4ab, 0x9b2625) }
     private var cancel: String { tr("Cancel", "Отмена") }
     private var recovery: String { tr("Recovery key", "Ключ восстановления") }
@@ -59,7 +59,7 @@ struct VeySync: View {
                 } else if let status = status, model.error == nil {
                     Label(status, systemImage: "checkmark.circle.fill")
                         .font(.subheadline).padding(14).frame(maxWidth: .infinity, alignment: .leading)
-                        .background(shade(0x29342d, 0xe6ecdf), in: RoundedRectangle(cornerRadius: 18))
+                        .background(shade(0x143934, 0xd7f7ed), in: RoundedRectangle(cornerRadius: 18))
                 }
                 if model.linked {
                     linked
@@ -77,7 +77,7 @@ struct VeySync: View {
             keyPanel(mode)
         }
         .alert(tr("Sync failed", "Ошибка синхронизации"), isPresented: Binding(
-            get: { model.error != nil && sheet == nil },
+            get: { model.syncPage && model.error != nil && sheet == nil },
             set: { if !$0 { model.error = nil } }
         )) {
             Button("OK") { model.error = nil }
@@ -94,16 +94,38 @@ struct VeySync: View {
     }
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Image(systemName: "lock.shield.fill").font(.title)
-            Text(tr("Encrypted sync", "Зашифрованная синхронизация"))
-                .font(.title2.bold())
-            Text(tr("Manually sync names, addresses, ports, groups and usernames. Passwords, private keys and trusted host keys stay on each device.",
-                    "Вручную синхронизируйте имена, адреса, порты, группы и логины. Пароли, приватные ключи и отпечатки серверов остаются на каждом устройстве."))
-                .font(.subheadline)
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(spacing: 14) {
+                Image(systemName: "lock.icloud.fill")
+                    .font(.system(size: 28, weight: .medium))
+                    .foregroundColor(accent)
+                    .frame(width: 56, height: 56)
+                    .background(accent.opacity(0.13), in: Circle())
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(model.linked ? tr("Vault linked", "Хранилище подключено") : tr("Server vault", "Хранилище серверов"))
+                        .font(.headline).foregroundColor(ink)
+                    Text(tr("End-to-end encryption", "Сквозное шифрование"))
+                        .font(.subheadline).foregroundColor(accent)
+                }
+            }
+            Divider()
+            Label {
+                Text(tr("Sync names, groups, addresses, ports and usernames on demand.",
+                        "Переносите имена, группы, адреса, порты и логины вручную."))
+            } icon: {
+                Image(systemName: "arrow.triangle.2.circlepath").foregroundColor(shade(0x75acff, 0x1d5fc5))
+            }
+            Label {
+                Text(tr("Passwords, private keys and server fingerprints stay on this device.",
+                        "Пароли, приватные ключи и отпечатки серверов остаются на устройстве."))
+            } icon: {
+                Image(systemName: "key.fill").foregroundColor(shade(0x75acff, 0x1d5fc5))
+            }
         }
+        .font(.subheadline).foregroundColor(muted)
         .padding(20).frame(maxWidth: .infinity, alignment: .leading)
-        .background(shade(0x324559, 0xd2e0eb), in: RoundedRectangle(cornerRadius: 26))
+        .background(panel, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
     }
 
     private var unlinked: some View {
@@ -155,11 +177,11 @@ struct VeySync: View {
             Label(title, systemImage: icon)
                 .font(.subheadline.weight(.semibold))
                 .multilineTextAlignment(.center)
-                .foregroundColor(primary ? shade(0x192e43, 0xfaf9f5) : (danger ? warning : accent))
+                .foregroundColor(primary ? shade(0x062b26, 0xffffff) : (danger ? warning : accent))
                 .padding(.horizontal, 12).padding(.vertical, 8)
                 .frame(maxWidth: .infinity, minHeight: 46)
-                .background(primary ? accent : shade(0x2b333d, 0xe3e5e5), in: Capsule())
-                .contentShape(Capsule())
+                .background(primary ? accent : shade(0x223147, 0xf2f5fa), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .contentShape(Rectangle())
         }.buttonStyle(.plain)
     }
 

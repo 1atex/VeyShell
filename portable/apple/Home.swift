@@ -1,51 +1,159 @@
 import SwiftUI
 import Foundation
+import UIKit
 
-// Keep the native shell in the same palette as the desktop client's Slate theme.
-private struct VeyHomePalette {
-    let dark: Bool
-    private func tone(_ night: Int, _ day: Int) -> Color {
-        let c = dark ? night : day
-        return Color(red: Double(c >> 16) / 255, green: Double((c >> 8) & 255) / 255,
-                     blue: Double(c & 255) / 255)
-    }
-    var base: Color { tone(0x171b20, 0xf1f0eb) }
-    var bar: Color { tone(0x1c2127, 0xe9e9e5) }
-    var card: Color { tone(0x232930, 0xfaf9f5) }
-    var field: Color { tone(0x2b333d, 0xe3e5e5) }
-    var main: Color { tone(0xd9dfe6, 0x262e35) }
-    var muted: Color { tone(0xb2bdca, 0x4b565f) }
-    var accent: Color { tone(0xadc5dc, 0x355470) }
-    var onAccent: Color { tone(0x192e43, 0xfaf9f5) }
-    var selected: Color { tone(0x324559, 0xd2e0eb) }
-    var connected: Color { tone(0xb6c9aa, 0x405636) }
-    var wing: Color { tone(0x91dfc6, 0x265858) }
+private func veyRGB(_ hex: Int) -> Color {
+    Color(red: Double(hex >> 16) / 255, green: Double((hex >> 8) & 255) / 255,
+          blue: Double(hex & 255) / 255)
 }
 
-private struct VeyHomeMark: View {
-    let palette: VeyHomePalette
-    var body: some View {
+private struct VeyHomePalette {
+    let dark: Bool
+    var base: Color { veyRGB(dark ? 0x0d1320 : 0xf2f5fa) }
+    var surface: Color { veyRGB(dark ? 0x192333 : 0xffffff) }
+    var mint: Color { veyRGB(dark ? 0x69e3c4 : 0x007360) }
+    var blue: Color { veyRGB(dark ? 0x75acff : 0x1d5fc5) }
+    var onMint: Color { dark ? veyRGB(0x062b26) : .white }
+}
+
+// A fixed coordinate system keeps the terminal, the rack and their orbit aligned
+// while the parent scales the whole drawing for compact screens and iPad.
+private struct VeyServerArt: View {
+    private let mint = veyRGB(0x69e3c4)
+    private let blue = veyRGB(0x75acff)
+    private let deep = veyRGB(0x081322)
+
+    private func diagonal(_ from: Color, _ to: Color) -> LinearGradient {
+        LinearGradient(colors: [from, to], startPoint: .topLeading, endPoint: .bottomTrailing)
+    }
+
+    private var orbit: some View {
+        ZStack {
+            Ellipse()
+                .stroke(diagonal(blue, mint), style: StrokeStyle(lineWidth: 1, dash: [4, 6])).opacity(0.45)
+                .frame(width: 322, height: 142).rotationEffect(.degrees(-19))
+            Ellipse()
+                .stroke(diagonal(mint, blue), lineWidth: 1).opacity(0.26)
+                .frame(width: 318, height: 132).rotationEffect(.degrees(18))
+            Circle().fill(mint).frame(width: 6, height: 6).offset(x: -149, y: 58)
+            Circle().fill(blue).frame(width: 6, height: 6).offset(x: 144, y: -70)
+            Image(systemName: "sparkle").font(.system(size: 17)).foregroundColor(blue)
+                .offset(x: -45, y: -95)
+            Image(systemName: "sparkle").font(.system(size: 12)).foregroundColor(mint)
+                .offset(x: 126, y: 71)
+        }
+    }
+
+    private var rack: some View {
+        VStack(spacing: 5) {
+            ForEach(0..<3, id: \.self) { _ in
+                HStack(spacing: 5) {
+                    ForEach(0..<6, id: \.self) { _ in
+                        Capsule().fill(deep.opacity(0.7)).frame(width: 4, height: 16)
+                    }
+                    Spacer()
+                    Circle().fill(blue).frame(width: 5, height: 5)
+                    Circle().fill(mint).frame(width: 7, height: 7)
+                        .shadow(color: mint, radius: 5)
+                }
+                .padding(.horizontal, 12).frame(width: 118, height: 34)
+                .background(diagonal(veyRGB(0x4869a2), veyRGB(0x1e3558)),
+                            in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .stroke(diagonal(blue, .white.opacity(0.05)), lineWidth: 1))
+                .shadow(color: deep.opacity(0.45), radius: 3, y: 3)
+            }
+        }
+        .padding(7).background(deep, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous)
+            .stroke(diagonal(blue.opacity(0.75), .clear), lineWidth: 1))
+        .rotationEffect(.degrees(9))
+        .shadow(color: deep.opacity(0.25), radius: 14, y: 12)
+    }
+
+    private var brand: some View {
         ZStack {
             Path { p in
-                p.move(to: CGPoint(x: 0, y: 1))
-                p.addLine(to: CGPoint(x: 10, y: 1))
-                p.addLine(to: CGPoint(x: 16, y: 12))
-                p.addLine(to: CGPoint(x: 11, y: 20))
+                p.move(to: CGPoint(x: 0, y: 0))
+                p.addLine(to: CGPoint(x: 15, y: 0))
+                p.addLine(to: CGPoint(x: 23, y: 15))
+                p.addLine(to: CGPoint(x: 16, y: 27))
                 p.closeSubpath()
-                p.move(to: CGPoint(x: 23, y: 21))
-                p.addLine(to: CGPoint(x: 31, y: 21))
-                p.addLine(to: CGPoint(x: 31, y: 26))
-                p.addLine(to: CGPoint(x: 20, y: 26))
+                p.move(to: CGPoint(x: 34, y: 30))
+                p.addLine(to: CGPoint(x: 46, y: 30))
+                p.addLine(to: CGPoint(x: 46, y: 38))
+                p.addLine(to: CGPoint(x: 29, y: 38))
                 p.closeSubpath()
-            }.fill(palette.accent)
+            }.fill(blue)
             Path { p in
-                p.move(to: CGPoint(x: 12, y: 22))
-                p.addLine(to: CGPoint(x: 24, y: 1))
-                p.addLine(to: CGPoint(x: 34, y: 1))
-                p.addLine(to: CGPoint(x: 17, y: 26))
-                p.addQuadCurve(to: CGPoint(x: 12, y: 22), control: CGPoint(x: 15, y: 29))
-            }.fill(palette.wing)
-        }.frame(width: 34, height: 28).accessibilityHidden(true)
+                p.move(to: CGPoint(x: 17, y: 30))
+                p.addLine(to: CGPoint(x: 35, y: 0))
+                p.addLine(to: CGPoint(x: 50, y: 0))
+                p.addLine(to: CGPoint(x: 26, y: 38))
+                p.addQuadCurve(to: CGPoint(x: 17, y: 30), control: CGPoint(x: 21, y: 42))
+            }.fill(diagonal(.white, mint))
+        }
+        .frame(width: 50, height: 40).shadow(color: mint.opacity(0.36), radius: 10)
+    }
+
+    private var terminal: some View {
+        let frame = RoundedRectangle(cornerRadius: 21, style: .continuous)
+        return VStack(spacing: 0) {
+            HStack(spacing: 6) {
+                Circle().fill(mint).frame(width: 7, height: 7)
+                Circle().fill(blue).frame(width: 7, height: 7)
+                Circle().fill(.white.opacity(0.26)).frame(width: 7, height: 7)
+                Spacer()
+            }
+            .padding(.horizontal, 16).frame(height: 30).background(Color.white.opacity(0.07))
+            Rectangle().fill(.white.opacity(0.12)).frame(height: 1)
+            HStack(spacing: 14) {
+                brand
+                VStack(alignment: .leading, spacing: 9) {
+                    Capsule().fill(mint).frame(width: 59, height: 5)
+                    Capsule().fill(blue.opacity(0.7)).frame(width: 76, height: 5)
+                    Capsule().fill(blue.opacity(0.4)).frame(width: 42, height: 5)
+                }
+            }.frame(maxHeight: .infinity)
+        }
+        .frame(width: 188, height: 129)
+        .background(diagonal(veyRGB(0x203e52), deep))
+        .clipShape(frame)
+        .overlay(frame.stroke(diagonal(mint, blue.opacity(0.32)), lineWidth: 1.5))
+        .rotationEffect(.degrees(-6))
+        .shadow(color: deep.opacity(0.4), radius: 18, y: 13)
+    }
+
+    private var cloud: some View {
+        ZStack {
+            Image(systemName: "cloud.fill")
+                .font(.system(size: 59)).foregroundStyle(diagonal(.white, blue))
+                .shadow(color: blue.opacity(0.4), radius: 12, y: 6)
+            Image(systemName: "lock.fill").font(.system(size: 18, weight: .semibold))
+                .foregroundColor(veyRGB(0x234576)).offset(y: 3)
+        }
+    }
+
+    var body: some View {
+        ZStack {
+            orbit
+            rack.offset(x: 72, y: -32)
+            terminal.offset(x: -31, y: 29)
+            cloud.offset(x: -101, y: -51)
+        }.frame(width: 340, height: 236).accessibilityHidden(true)
+    }
+}
+
+private struct VeyListBackground: ViewModifier {
+    let palette: VeyHomePalette
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if #available(iOS 16.0, *) {
+            content.scrollContentBackground(.hidden).background(palette.base.ignoresSafeArea())
+        } else {
+            content
+        }
     }
 }
 
@@ -69,12 +177,9 @@ struct VeyHome: View {
     @ObservedObject var model: VeyModel
     @State private var search = ""
     @State private var liveOnly = false
-    @State private var selected: String?
     @State private var collapsed: Set<String> = []
     @State private var editor: VeyEditorTarget?
     @State private var removing: VeyHost?
-    @FocusState private var searching: Bool
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init(model: VeyModel) {
         self.model = model
@@ -99,29 +204,30 @@ struct VeyHome: View {
         }
     }
 
+    private var servers: String { model.tr("Servers", "Серверы") }
+    private var syncTitle: String { model.tr("Sync", "Синхронизация") }
+    private var addTitle: String { model.tr("Add server", "Добавить сервер") }
+    private var liveTitle: String { model.tr("Connected only", "Только подключённые") }
+
     var body: some View {
-        VStack(spacing: 0) {
-            if model.syncPage {
+        TabView(selection: $model.syncPage) {
+            NavigationView {
+                serverPage
+            }
+            .navigationViewStyle(.stack)
+            .tabItem { Label(servers, systemImage: "terminal") }
+            .tag(false)
+            NavigationView {
                 VeySync(model: model)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                servers
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .disabled(model.busy)
-                    .alert(model.tr("VeyShell error", "Ошибка VeyShell"), isPresented: errorVisible) {
-                        Button("OK") { model.error = nil }
-                    } message: { Text(model.error ?? "") }
+                    .background(palette.base.ignoresSafeArea())
+                    .navigationTitle(syncTitle)
+                    .navigationBarTitleDisplayMode(.large)
             }
-            HStack(spacing: 10) {
-                tab(false, "server.rack", model.tr("Servers", "Серверы"))
-                tab(true, "arrow.triangle.2.circlepath", model.tr("Sync", "Синхронизация"))
-            }
-            .padding(.horizontal, 12).padding(.vertical, 6)
-            .background(palette.bar.ignoresSafeArea(edges: .bottom))
-            .disabled(model.busy)
+            .navigationViewStyle(.stack)
+            .tabItem { Label(syncTitle, systemImage: "icloud") }
+            .tag(true)
         }
-        .background(palette.base.ignoresSafeArea())
-        .tint(palette.accent)
+        .tint(palette.mint)
         .preferredColorScheme(model.dark ? .dark : .light)
         .environment(\.locale, Locale(identifier: model.ru ? "ru" : "en"))
         .sheet(item: $editor, onDismiss: { model.error = nil }) { target in
@@ -139,75 +245,40 @@ struct VeyHome: View {
                 set: { if !$0 && editor == nil && !model.syncPage { model.error = nil } })
     }
 
-    private func tab(_ destination: Bool, _ symbol: String, _ label: String) -> some View {
-        Button {
-            searching = false
-            model.syncPage = destination
-        } label: {
-            VStack(spacing: 3) {
-                Image(systemName: symbol)
-                    .frame(width: 62, height: 30)
-                    .background(model.syncPage == destination ? palette.selected : Color.clear, in: Capsule())
-                Text(label).font(.caption).lineLimit(1).minimumScaleFactor(0.75)
-            }.foregroundColor(model.syncPage == destination ? palette.main : palette.muted)
-             .frame(maxWidth: .infinity).contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(model.syncPage == destination ? .isSelected : [])
-    }
-
-    private var topBar: some View {
-        HStack(spacing: 10) {
-            VeyHomeMark(palette: palette)
-            Text("VeyShell").font(.title3.bold()).lineLimit(1).minimumScaleFactor(0.75)
-            Spacer()
-            if model.busy { ProgressView() }
-            Menu {
-                Button(model.ru ? "English" : "Русский") {
-                    model.call("settings", ["ru": !model.ru, "dark": model.dark])
-                }
-                Button(model.dark ? model.tr("Light theme", "Светлая тема") : model.tr("Dark theme", "Тёмная тема")) {
-                    model.call("settings", ["ru": model.ru, "dark": !model.dark])
-                }
-            } label: {
-                Image(systemName: "gearshape").frame(width: 44, height: 44)
-            }.accessibilityLabel(model.tr("Appearance and language", "Оформление и язык"))
-        }
-        .padding(.horizontal, 16).padding(.vertical, 4)
-        .background(palette.bar.ignoresSafeArea(edges: .top))
-    }
-
-    private var servers: some View {
-        VStack(spacing: 0) {
-            topBar
+    private var serverPage: some View {
+        Group {
             if model.hosts.isEmpty {
-                ScrollView {
-                    VStack(spacing: 16) {
-                        Image(systemName: "server.rack").font(.largeTitle)
-                            .frame(width: 82, height: 82)
-                            .background(palette.selected, in: Circle())
-                            .accessibilityHidden(true)
-                        Text(model.tr("Your first server", "Первый сервер")).font(.title2.bold())
-                        Text(model.tr("Connect over SSH and browse files over SFTP. No account required.",
-                                      "Подключитесь по SSH и работайте с файлами по SFTP. Аккаунт не нужен."))
-                            .foregroundColor(palette.muted)
-                        Button { addServer() } label: {
-                            Label(model.tr("New server", "Новый сервер"), systemImage: "plus")
-                                .padding(.horizontal, 16).frame(minHeight: 48)
-                                .foregroundColor(palette.onAccent).background(palette.accent, in: Capsule())
-                        }
-                        Button(model.tr("Link another device", "Синхронизация с другим устройством")) { model.syncPage = true }
-                            .frame(minHeight: 44)
-                    }
-                    .multilineTextAlignment(.center).padding(24).frame(maxWidth: 480)
-                    .background(palette.card, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
-                    .padding(18).padding(.top, 28).frame(maxWidth: .infinity)
-                }
+                welcome
             } else {
                 list
             }
         }
-        .foregroundColor(palette.main)
+        .navigationTitle(model.hosts.isEmpty ? "VeyShell" : servers)
+        .navigationBarTitleDisplayMode(.large)
+        .toolbar {
+            ToolbarItem(placement: .navigationBarLeading) { preferences }
+            ToolbarItemGroup(placement: .navigationBarTrailing) {
+                if model.busy {
+                    ProgressView()
+                } else if !model.hosts.isEmpty {
+                    Button {
+                        liveOnly.toggle()
+                        collapsed.removeAll()
+                    } label: {
+                        Image(systemName: liveOnly ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
+                    }
+                    .accessibilityLabel(liveTitle)
+                    .accessibilityAddTraits(liveOnly ? .isSelected : [])
+                    Button { addServer() } label: {
+                        Label(addTitle, systemImage: "plus")
+                    }
+                }
+            }
+        }
+        .disabled(model.busy)
+        .alert(model.tr("VeyShell error", "Ошибка VeyShell"), isPresented: errorVisible) {
+            Button("OK") { model.error = nil }
+        } message: { Text(model.error ?? "") }
         .confirmationDialog(model.tr("Delete server?", "Удалить сервер?"),
             isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
             titleVisibility: .visible, presenting: removing) { host in
@@ -221,72 +292,113 @@ struct VeyHome: View {
             }
     }
 
+    private var preferences: some View {
+        Menu {
+            Button {
+                model.call("settings", ["ru": !model.ru, "dark": model.dark])
+            } label: {
+                Label(model.ru ? "English" : "Русский", systemImage: "globe")
+            }
+            Button {
+                model.call("settings", ["ru": model.ru, "dark": !model.dark])
+            } label: {
+                Label(model.dark ? model.tr("Light theme", "Светлая тема") : model.tr("Dark theme", "Тёмная тема"),
+                      systemImage: model.dark ? "sun.max" : "moon")
+            }
+        } label: {
+            Label(model.tr("Appearance and language", "Оформление и язык"), systemImage: "gearshape")
+        }
+    }
+
+    private var welcome: some View {
+        GeometryReader { area in
+            let scale = min(1.25, area.size.width / 350, max(0.55, area.size.height / 645))
+            ScrollView {
+                VStack(spacing: 0) {
+                    VeyServerArt().scaleEffect(scale)
+                        .frame(width: 340 * scale, height: 236 * scale)
+                        .background(
+                            ZStack {
+                                Circle().fill(palette.blue.opacity(model.dark ? 0.18 : 0.15))
+                                    .offset(x: 55, y: -16)
+                                Circle().fill(palette.mint.opacity(model.dark ? 0.12 : 0.08))
+                                    .offset(x: -64, y: 30)
+                            }.blur(radius: 56 * scale)
+                        )
+                    welcomeText
+                        .padding(.top, 18)
+                        .padding(.horizontal, 24)
+                        .frame(maxWidth: 430)
+                }
+                .padding(.vertical, 16)
+                .frame(maxWidth: .infinity, minHeight: area.size.height)
+            }
+        }
+        .background(palette.base.ignoresSafeArea())
+    }
+
+    private var welcomeText: some View {
+        VStack(spacing: 12) {
+            Text(model.tr("Your first connection", "Первое подключение"))
+                .font(.system(.title, design: .rounded).weight(.bold))
+                .accessibilityAddTraits(.isHeader)
+            Text(model.tr("Add a server to open an SSH terminal and browse files over SFTP.",
+                          "Добавьте сервер, чтобы открыть терминал SSH и работать с файлами по SFTP."))
+                .font(.body).foregroundColor(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Button { addServer() } label: {
+                Label(addTitle, systemImage: "plus").font(.headline)
+                    .frame(maxWidth: .infinity, minHeight: 28)
+                    .foregroundColor(palette.onMint)
+            }
+            .buttonStyle(.borderedProminent).controlSize(.large)
+            .buttonBorderShape(.roundedRectangle(radius: 16))
+            .padding(.top, 16)
+            Button { model.syncPage = true } label: {
+                Label(model.linked ? syncTitle : model.tr("Link another device", "Связать устройства"),
+                      systemImage: "icloud")
+                    .font(.body.weight(.medium)).frame(minHeight: 44)
+            }.tint(palette.blue)
+        }
+        .multilineTextAlignment(.center)
+    }
+
     private func addServer() {
-        searching = false
         editor = VeyEditorTarget(original: nil)
     }
 
     private var list: some View {
         let sections = groups
-        return ScrollView {
-            LazyVStack(alignment: .leading, spacing: 5) {
-                HStack {
-                    Text(model.tr("Servers", "Серверы")).font(.title.bold())
-                        .lineLimit(1).minimumScaleFactor(0.7).accessibilityAddTraits(.isHeader)
-                    Text(String(model.hosts.count)).font(.caption.bold())
-                        .padding(.horizontal, 12).padding(.vertical, 5).background(palette.field, in: Capsule())
-                    Spacer()
-                    Button { addServer() } label: {
-                        Image(systemName: "plus").font(.title3)
-                            .frame(width: 46, height: 46).foregroundColor(palette.onAccent)
-                            .background(palette.accent, in: RoundedRectangle(cornerRadius: 17, style: .continuous))
-                    }.accessibilityLabel(model.tr("New server", "Новый сервер"))
-                }.padding(.bottom, 10)
-                searchBar
-                if sections.isEmpty {
-                    Text(model.tr("No matches", "Ничего не найдено"))
-                        .foregroundColor(palette.muted).padding(.vertical, 20)
-                }
-                ForEach(sections) { section in
-                    sectionHeader(section)
+        return List {
+            if sections.isEmpty {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(liveOnly && search.isEmpty ? model.tr("No active sessions", "Нет активных сессий") :
+                            model.tr("No matching servers", "Серверы не найдены")).font(.headline)
+                    Button(model.tr("Show all servers", "Показать все серверы")) {
+                        search = ""
+                        liveOnly = false
+                        collapsed.removeAll()
+                    }
+                }.padding(.vertical, 8).listRowBackground(palette.surface)
+            }
+            ForEach(sections) { section in
+                Section {
                     if !collapsed.contains(section.id) {
                         ForEach(section.hosts) { item in
                             row(item)
+                                .listRowBackground(palette.surface)
                         }
                     }
+                } header: {
+                    sectionHeader(section)
                 }
             }
-            .frame(maxWidth: 860).padding(16).frame(maxWidth: .infinity)
         }
-    }
-
-    private var searchBar: some View {
-        HStack {
-            HStack(spacing: 8) {
-                Image(systemName: "magnifyingglass").foregroundColor(palette.muted)
-                TextField(model.tr("Name, host or group", "Имя, адрес или группа"), text: $search)
-                    .disableAutocorrection(true).textInputAutocapitalization(.never)
-                    .focused($searching).submitLabel(.search)
-                    .onChange(of: search) { _ in collapsed.removeAll() }
-                if !search.isEmpty {
-                    Button { search = "" } label: {
-                        Image(systemName: "xmark.circle.fill").frame(width: 40, height: 44)
-                    }.accessibilityLabel(model.tr("Clear search", "Сбросить поиск"))
-                }
-            }
-            .padding(.leading, 14).padding(.trailing, 5).frame(minHeight: 48)
-            .background(palette.field, in: Capsule())
-            Button {
-                liveOnly.toggle()
-                collapsed.removeAll()
-            } label: {
-                Image(systemName: liveOnly ? "checkmark" : "power")
-                    .frame(width: 48, height: 48)
-                    .background(liveOnly ? palette.selected : palette.field, in: Circle())
-            }
-            .accessibilityLabel(model.tr("Connected only", "Только подключённые"))
-            .accessibilityAddTraits(liveOnly ? .isSelected : [])
-        }
+        .listStyle(.insetGrouped)
+        .modifier(VeyListBackground(palette: palette))
+        .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always),
+                    prompt: Text(model.tr("Name, host or group", "Имя, адрес или группа")))
+        .onChange(of: search) { _ in collapsed.removeAll() }
     }
 
     private func sectionHeader(_ section: VeyServerGroup) -> some View {
@@ -295,75 +407,84 @@ struct VeyHome: View {
             if hidden { collapsed.remove(section.id) } else { collapsed.insert(section.id) }
         } label: {
             HStack {
-                Image(systemName: hidden ? "folder" : "folder.fill")
+                Image(systemName: "chevron.right").font(.caption.bold())
+                    .rotationEffect(.degrees(hidden ? 0 : 90)).foregroundColor(palette.mint)
                 Text(section.id.isEmpty ? model.tr("Ungrouped", "Без группы") : section.id)
-                    .font(.subheadline.weight(.medium))
+                    .font(.subheadline.weight(.semibold))
                 Spacer()
-                Text(String(section.hosts.count)).font(.caption)
-                Image(systemName: hidden ? "chevron.right" : "chevron.down").font(.caption)
-            }.frame(minHeight: 44).contentShape(Rectangle()).foregroundColor(palette.muted)
-        }.buttonStyle(.plain)
+                Text(String(section.hosts.count)).font(.caption.monospacedDigit())
+            }
+            .frame(minHeight: 40).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .textCase(nil)
     }
 
     private func connect(_ host: VeyHost, files: Bool) {
-        searching = false
         model.call("connect", ["id": host.id, "sftp": files])
     }
 
     private func row(_ host: VeyHost) -> some View {
-        let expanded = host.id == selected
         let live = model.sessions.contains(host.id)
-        return VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 2) {
-                Button {
-                    searching = false
-                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) {
-                        selected = expanded ? nil : host.id
+        return HStack(spacing: 8) {
+            Button { connect(host, files: false) } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: live ? "terminal.fill" : "server.rack")
+                        .foregroundColor(live ? palette.mint : palette.blue)
+                        .frame(width: 40, height: 40)
+                        .background((live ? palette.mint : palette.blue).opacity(0.12),
+                                    in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(host.name).font(.headline)
+                        Text(veyAddress(host)).font(.system(.caption, design: .monospaced))
+                            .foregroundColor(.secondary)
                     }
-                } label: {
-                    HStack(spacing: 12) {
-                        Image(systemName: live ? "terminal" : "server.rack")
-                            .frame(width: 40, height: 40).foregroundColor(palette.onAccent)
-                            .background(live ? palette.connected : palette.accent, in: Circle())
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(host.name).font(.headline).lineLimit(expanded ? nil : 1)
-                            Text(veyAddress(host)).font(.system(.caption, design: .monospaced))
-                                .lineLimit(expanded ? nil : 1).foregroundColor(palette.muted)
-                        }
-                        Spacer(minLength: 0)
-                    }.frame(minHeight: 48).contentShape(Rectangle())
+                    Spacer(minLength: 0)
                 }
-                .buttonStyle(.plain)
-                .accessibilityValue(live ? model.tr("Connected", "Подключён") : model.tr("Disconnected", "Отключён"))
-                Button { connect(host, files: false) } label: {
-                    Image(systemName: "terminal").frame(width: 44, height: 44)
-                }.accessibilityLabel("SSH " + host.name)
+                .frame(minHeight: 50).contentShape(Rectangle())
             }
-            if expanded { actions(host, live: live) }
+            .buttonStyle(.plain)
+            .accessibilityValue(live ? model.tr("Connected", "Подключён") : model.tr("Disconnected", "Отключён"))
+            .accessibilityHint(model.tr("Open SSH terminal", "Открыть терминал SSH"))
+            Menu {
+                filesButton(host)
+                editButton(host)
+                deleteButton(host)
+            } label: {
+                Image(systemName: "ellipsis.circle").font(.title3).frame(width: 44, height: 44)
+            }
+            .buttonStyle(.borderless)
+            .accessibilityLabel(model.tr("Actions for ", "Действия для ") + host.name)
         }
-        .padding(.horizontal, 12).padding(.vertical, 8)
-        .background(expanded ? palette.selected : palette.card,
-                    in: RoundedRectangle(cornerRadius: expanded ? 26 : 16, style: .continuous))
+        .contextMenu {
+            Button { connect(host, files: false) } label: { Label("SSH", systemImage: "terminal") }
+            filesButton(host)
+            editButton(host)
+            deleteButton(host)
+        }
+        .swipeActions(edge: .leading) {
+            filesButton(host).tint(.blue)
+        }
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+            deleteButton(host)
+            editButton(host).tint(.indigo)
+        }
     }
 
-    private func actions(_ host: VeyHost, live: Bool) -> some View {
-        HStack {
-            Button { connect(host, files: false) } label: {
-                Text(live ? model.tr("Resume", "Открыть") : "SSH")
-                    .frame(maxWidth: .infinity, minHeight: 44)
-                    .foregroundColor(palette.onAccent).background(palette.accent, in: Capsule())
-            }
-            Button { connect(host, files: true) } label: {
-                Text("SFTP").frame(maxWidth: .infinity, minHeight: 44)
-                    .background(palette.field, in: Capsule())
-            }
-            Button { editor = VeyEditorTarget(original: host) } label: {
-                Image(systemName: "pencil").frame(width: 44, height: 44)
-            }.accessibilityLabel(model.tr("Edit", "Изменить"))
-            Button(role: .destructive) { removing = host } label: {
-                Image(systemName: "trash").frame(width: 44, height: 44)
-            }.accessibilityLabel(model.tr("Delete", "Удалить"))
-        }.font(.subheadline.weight(.medium))
+    private func filesButton(_ host: VeyHost) -> some View {
+        Button { connect(host, files: true) } label: { Label("SFTP", systemImage: "folder") }
+    }
+
+    private func editButton(_ host: VeyHost) -> some View {
+        Button { editor = VeyEditorTarget(original: host) } label: {
+            Label(model.tr("Edit", "Изменить"), systemImage: "pencil")
+        }
+    }
+
+    private func deleteButton(_ host: VeyHost) -> some View {
+        Button(role: .destructive) { removing = host } label: {
+            Label(model.tr("Delete", "Удалить"), systemImage: "trash")
+        }
     }
 }
 
@@ -416,63 +537,67 @@ private struct VeyHostEditor: View {
         return Set(names).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
     }
 
-    private func field(_ label: String, _ text: Binding<String>, keyboard: UIKeyboardType = .default) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Text(label).font(.subheadline).foregroundColor(palette.muted)
-            TextField(label, text: text)
-                .textInputAutocapitalization(.never)
-                .disableAutocorrection(true)
-                .keyboardType(keyboard)
-                .padding(.horizontal, 14).frame(minHeight: 50)
-                .background(palette.field, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        }
+    private var title: String {
+        original == nil ? model.tr("New server", "Новый сервер") : model.tr("Edit server", "Изменить сервер")
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack {
-                Button { dismiss() } label: {
-                    Image(systemName: "xmark").frame(width: 44, height: 44)
-                }.accessibilityLabel(model.tr("Cancel", "Отмена"))
-                Text(original == nil ? model.tr("New server", "Новый сервер") : model.tr("Edit server", "Изменить сервер"))
-                    .font(.headline).accessibilityAddTraits(.isHeader)
-                Spacer()
-                if model.busy { ProgressView() }
-            }.padding(.horizontal, 10).padding(.vertical, 8)
-            ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
+        NavigationView {
+            Form {
+                Section {
                     field(model.tr("Name (optional)", "Имя (необязательно)"), $draft.name)
+                    HStack {
+                        field(model.tr("Group", "Группа"), $draft.group)
+                        if !groups.isEmpty {
+                            Menu {
+                                ForEach(groups, id: \.self) { name in
+                                    Button { draft.group = name } label: {
+                                        if draft.group == name {
+                                            Label(name, systemImage: "checkmark")
+                                        } else {
+                                            Text(name)
+                                        }
+                                    }
+                                }
+                            } label: {
+                                Label(model.tr("Choose group", "Выбрать группу"), systemImage: "folder")
+                                    .labelStyle(.iconOnly).frame(width: 44, height: 44)
+                            }.buttonStyle(.borderless)
+                        }
+                    }
+                } header: {
+                    Text(model.tr("Profile", "Профиль"))
+                }.listRowBackground(palette.surface)
+                Section {
                     field(model.tr("Host or IP", "Хост или IP"), $draft.host, keyboard: .asciiCapable)
                     field(model.tr("Port", "Порт"), $draft.port, keyboard: .numberPad)
                     field(model.tr("Username", "Пользователь"), $draft.user)
-                    field(model.tr("Group", "Группа"), $draft.group)
-                    if !groups.isEmpty {
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            LazyHStack(spacing: 8) {
-                                ForEach(groups, id: \.self) { name in
-                                    Button { draft.group = name } label: {
-                                        Text(name).font(.subheadline)
-                                            .padding(.horizontal, 14).frame(minHeight: 44)
-                                            .background(draft.group == name ? palette.selected : palette.field, in: Capsule())
-                                    }
-                                }
-                            }
-                        }
-                    }
+                } header: {
+                    Text("SSH")
+                } footer: {
                     Text(model.tr("Enter credentials when connecting. Passwords and private keys stay on this device.",
                                   "Введите данные для входа при подключении. Пароли и приватные ключи останутся на этом устройстве."))
-                        .font(.footnote).foregroundColor(palette.muted)
-                    Button { save(confirmed: false) } label: {
-                        Label(model.tr("Save", "Сохранить"), systemImage: "checkmark")
-                            .font(.headline).frame(maxWidth: .infinity, minHeight: 50)
-                            .foregroundColor(palette.onAccent).background(palette.accent, in: Capsule())
+                }.listRowBackground(palette.surface)
+            }
+            .modifier(VeyListBackground(palette: palette))
+            .navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(model.tr("Cancel", "Отмена")) { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    if model.busy {
+                        ProgressView()
+                    } else {
+                        Button(model.tr("Save", "Сохранить")) { save(confirmed: false) }
                     }
                 }
-                .padding(20)
             }
         }
-        .background(palette.base.ignoresSafeArea())
-        .foregroundColor(palette.main)
+        .navigationViewStyle(.stack)
+        .tint(palette.mint)
+        .preferredColorScheme(model.dark ? .dark : .light)
         .disabled(model.busy)
         .interactiveDismissDisabled(model.busy)
         .confirmationDialog(model.tr("Change SSH destination?", "Сменить адрес SSH?"),
@@ -489,6 +614,15 @@ private struct VeyHostEditor: View {
         } message: {
             Text(model.error ?? "")
         }
+    }
+
+    private func field(_ label: String, _ text: Binding<String>, keyboard: UIKeyboardType = .default) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(label).font(.caption).foregroundColor(.secondary)
+            TextField(label, text: text)
+                .textInputAutocapitalization(.never).disableAutocorrection(true)
+                .keyboardType(keyboard).frame(minHeight: 28)
+        }.padding(.vertical, 3)
     }
 
     private func save(confirmed: Bool) {
