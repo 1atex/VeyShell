@@ -63,6 +63,37 @@ const hosts = [
   ),
 ];
 
+class _File implements RemoteEntry {
+  _File(this.path, [this.isDirectory = false]);
+  @override
+  final String path;
+  @override
+  final bool isDirectory;
+  @override
+  String get name => path.split('/').last;
+  @override
+  bool get isLink => false;
+  @override
+  int? get size => isDirectory ? null : 1872;
+  @override
+  DateTime? get modified => null;
+}
+
+class _Files extends SshSession {
+  @override
+  Future<String> home() async => '/srv/web';
+  @override
+  Future<List<RemoteEntry>> list(String path) async => path == '/srv/web'
+      ? [
+          _File('/srv/web/assets', true),
+          _File('/srv/web/public', true),
+          _File('/srv/web/src', true),
+          _File('/srv/web/compose.yaml'),
+          _File('/srv/web/nginx.conf'),
+        ]
+      : [_File('$path/index.html')];
+}
+
 class DemoBook extends ChangeNotifier implements HostLibrary {
   DemoBook(this.hosts);
   @override
@@ -205,6 +236,45 @@ void main() {
       expect(find.text('Новый сервер'), findsOneWidget);
     },
   );
+
+  testWidgets('SFTP browse and desktop split keep the active directory', (
+    tester,
+  ) async {
+    final session = _Files();
+    session.terminal.write(
+      'deployer@atlas:/srv/web \$ docker compose ps\r\n\r\nNAME       STATUS       PORTS\r\natlas-web  Up 4 days    443/tcp\r\natlas-api  Up 4 days    8080/tcp\r\n\r\ndeployer@atlas:/srv/web \$ ',
+    );
+    await start(
+      tester,
+      const Size(1050, 600),
+      MaterialApp(
+        debugShowCheckedModeBanner: false,
+        theme: veyTheme(true),
+        home: Scaffold(
+          body: Workspace(
+            session: session,
+            host: hosts.first,
+            files: true,
+            toggle: () {},
+            disconnect: () {},
+          ),
+        ),
+      ),
+    );
+    expect(find.text('assets'), findsOneWidget);
+    await snapshot(tester, 'split');
+    await tester.tap(find.text('public'));
+    await tester.pumpAndSettle();
+    expect(find.text('index.html'), findsOneWidget);
+    tester.view.physicalSize = const Size(320, 600);
+    await tester.pumpAndSettle();
+    expect(find.text('index.html'), findsOneWidget);
+    await tester.tap(find.byTooltip('Parent folder'));
+    await tester.pumpAndSettle();
+    expect(find.text('compose.yaml'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    session.close();
+  });
 
   testWidgets('terminal adapts between desktop and phone with command strip', (
     tester,

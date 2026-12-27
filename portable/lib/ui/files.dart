@@ -13,6 +13,8 @@ class FilesPane extends StatefulWidget {
 }
 
 class _FilesPaneState extends State<FilesPane> {
+  // Keep the working directory per live connection, never across reconnects.
+  static final _last = Expando<String>();
   String? directory;
   List<RemoteEntry> entries = [];
   bool busy = false;
@@ -22,7 +24,7 @@ class _FilesPaneState extends State<FilesPane> {
   @override
   void initState() {
     super.initState();
-    run(() => open(null));
+    run(() => open(_last[widget.session]));
   }
 
   Future<void> run(Future<void> Function() task) async {
@@ -45,9 +47,13 @@ class _FilesPaneState extends State<FilesPane> {
   }
 
   Future<void> open(String? path) async {
-    final target = path ?? await widget.session.home();
-    entries = await widget.session.list(target);
+    if (!mounted) return;
+    final session = widget.session;
+    final target = path ?? await session.home();
+    entries = await session.list(target);
+    if (!mounted) return;
     directory = target;
+    _last[session] = target;
   }
 
   Future<void> name([RemoteEntry? entry]) async {
@@ -112,6 +118,7 @@ class _FilesPaneState extends State<FilesPane> {
       await widget.session.upload(File(path), target);
     } else {
       final length = await source.length();
+      if (!mounted) return;
       if (length == null) throw SshFailure.incomplete;
       await widget.session.uploadStream(
         source.readAsByteStream(),
@@ -157,118 +164,143 @@ class _FilesPaneState extends State<FilesPane> {
     return Panel(
       color: context.colors.secondaryContainer,
       padding: 6,
-      child: Column(
-        children: [
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              children: [
-                tool(
-                  Icons.arrow_upward,
-                  t('Parent folder', 'Выше'),
-                  dir == null || dir == '/'
-                      ? null
-                      : () => open(remoteParent(dir)),
+      child: LayoutBuilder(
+        builder: (_, box) => box.maxHeight < 170
+            ? Center(
+                child: Text(
+                  dir ?? 'SFTP',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                 ),
-                tool(Icons.home_outlined, t('Home', 'Домой'), () => open(null)),
-                tool(
-                  Icons.create_new_folder_outlined,
-                  t('New folder', 'Новая папка'),
-                  dir == null ? null : () => name(),
-                ),
-                tool(
-                  Icons.upload,
-                  t('Upload file', 'Отправить файл'),
-                  dir == null ? null : upload,
-                ),
-                tool(Icons.refresh, t('Refresh', 'Обновить'), () => open(dir)),
-              ],
-            ),
-          ),
-          if (dir != null)
-            Container(
-              width: double.infinity,
-              decoration: BoxDecoration(
-                color: context.colors.surface,
-                borderRadius: BorderRadius.circular(16),
-              ),
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-              child: SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                reverse: true,
-                child: SelectableText(
-                  dir,
-                  style: const TextStyle(fontFamily: 'monospace'),
-                ),
-              ),
-            ),
-          if (busy) const LinearProgressIndicator(),
-          if (transfer != null)
-            Text(transfer!, maxLines: 1, overflow: TextOverflow.ellipsis),
-          if (failure != null)
-            Semantics(
-              liveRegion: true,
-              child: Text(
-                context.error(failure!),
-                style: TextStyle(color: context.colors.error),
-              ),
-            ),
-          Expanded(
-            child: entries.isEmpty && !busy && failure == null
-                ? Center(child: Text(t('Empty folder', 'Пустая папка')))
-                : ListView.builder(
-                    itemCount: entries.length,
-                    itemBuilder: (context, index) {
-                      final e = entries[index];
-                      final folder = e.isDirectory;
-                      final n = e.size;
-                      return ListTile(
-                        dense: true,
-                        contentPadding: const EdgeInsets.only(left: 8),
-                        leading: Icon(
-                          folder
-                              ? Icons.folder
-                              : e.isLink
-                              ? Icons.link
-                              : Icons.insert_drive_file_outlined,
-                          size: 20,
+              )
+            : Column(
+                children: [
+                  SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      children: [
+                        tool(
+                          Icons.arrow_upward,
+                          t('Parent folder', 'Выше'),
+                          dir == null || dir == '/'
+                              ? null
+                              : () => open(remoteParent(dir)),
                         ),
-                        title: Text(
-                          e.name,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
+                        tool(
+                          Icons.home_outlined,
+                          t('Home', 'Домой'),
+                          () => open(null),
                         ),
-                        subtitle: folder || n == null
-                            ? null
-                            : Text(
-                                n < 1024
-                                    ? '$n B'
-                                    : '${(n / 1024).toStringAsFixed(1)} KiB',
-                              ),
-                        onTap: busy || !folder
-                            ? null
-                            : () => run(() => open(e.path)),
-                        trailing: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            if (!folder && !e.isLink)
-                              tool(
-                                Icons.download,
-                                t('Download', 'Скачать'),
-                                () => download(e),
-                              ),
-                            tool(
-                              Icons.edit_outlined,
-                              t('Rename', 'Переименовать'),
-                              () => name(e),
-                            ),
-                          ],
+                        tool(
+                          Icons.create_new_folder_outlined,
+                          t('New folder', 'Новая папка'),
+                          dir == null ? null : () => name(),
                         ),
-                      );
-                    },
+                        tool(
+                          Icons.upload,
+                          t('Upload file', 'Отправить файл'),
+                          dir == null ? null : upload,
+                        ),
+                        tool(
+                          Icons.refresh,
+                          t('Refresh', 'Обновить'),
+                          () => open(dir),
+                        ),
+                      ],
+                    ),
                   ),
-          ),
-        ],
+                  if (dir != null)
+                    Container(
+                      width: double.infinity,
+                      decoration: BoxDecoration(
+                        color: context.colors.surface,
+                        borderRadius: BorderRadius.circular(16),
+                      ),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 8,
+                      ),
+                      child: SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        reverse: true,
+                        child: SelectableText(
+                          dir,
+                          style: const TextStyle(fontFamily: 'monospace'),
+                        ),
+                      ),
+                    ),
+                  if (busy) const LinearProgressIndicator(),
+                  if (transfer != null)
+                    Text(
+                      transfer!,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  if (failure != null)
+                    Semantics(
+                      liveRegion: true,
+                      child: Text(
+                        context.error(failure!),
+                        style: TextStyle(color: context.colors.error),
+                      ),
+                    ),
+                  Expanded(
+                    child: entries.isEmpty && !busy && failure == null
+                        ? Center(child: Text(t('Empty folder', 'Пустая папка')))
+                        : ListView.builder(
+                            itemCount: entries.length,
+                            itemBuilder: (context, index) {
+                              final e = entries[index];
+                              final folder = e.isDirectory;
+                              final n = e.size;
+                              return ListTile(
+                                dense: true,
+                                contentPadding: const EdgeInsets.only(left: 8),
+                                leading: Icon(
+                                  folder
+                                      ? Icons.folder
+                                      : e.isLink
+                                      ? Icons.link
+                                      : Icons.insert_drive_file_outlined,
+                                  size: 20,
+                                ),
+                                title: Text(
+                                  e.name,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                                subtitle: folder || n == null
+                                    ? null
+                                    : Text(
+                                        n < 1024
+                                            ? '$n B'
+                                            : '${(n / 1024).toStringAsFixed(1)} KiB',
+                                      ),
+                                onTap: busy || !folder
+                                    ? null
+                                    : () => run(() => open(e.path)),
+                                trailing: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    if (!folder && !e.isLink)
+                                      tool(
+                                        Icons.download,
+                                        t('Download', 'Скачать'),
+                                        () => download(e),
+                                      ),
+                                    tool(
+                                      Icons.edit_outlined,
+                                      t('Rename', 'Переименовать'),
+                                      () => name(e),
+                                    ),
+                                  ],
+                                ),
+                              );
+                            },
+                          ),
+                  ),
+                ],
+              ),
       ),
     );
   }

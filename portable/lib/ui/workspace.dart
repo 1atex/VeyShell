@@ -161,7 +161,8 @@ class _WorkspaceState extends State<Workspace> {
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (c, box) {
       final wide = box.maxWidth >= 790;
-      final visible = wide || !widget.files;
+      final showFiles = widget.files;
+      final visible = wide || !showFiles;
       final mobile = Platform.isIOS || Platform.isAndroid;
       final short = box.maxHeight < 218;
       final t = c.tr;
@@ -183,7 +184,7 @@ class _WorkspaceState extends State<Workspace> {
         padding: EdgeInsets.all(wide ? 12 : 5),
         child: Column(
           children: [
-            if (!short || widget.files)
+            if (!short || (showFiles && box.maxHeight >= 100))
               Row(
                 children: [
                   Expanded(
@@ -194,6 +195,7 @@ class _WorkspaceState extends State<Workspace> {
                         children: [
                           Text(
                             widget.host.name,
+                            maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: Theme.of(c).textTheme.titleMedium,
                           ),
@@ -269,8 +271,8 @@ class _WorkspaceState extends State<Workspace> {
               child: Row(
                 children: [
                   if (visible) Expanded(child: terminal),
-                  if (widget.files && wide) const SizedBox(width: 8),
-                  if (widget.files)
+                  if (showFiles && wide) const SizedBox(width: 8),
+                  if (showFiles)
                     SizedBox(
                       width: wide ? 320 : box.maxWidth - 10,
                       child: FilesPane(widget.session),

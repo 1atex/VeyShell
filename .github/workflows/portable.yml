@@ -12,8 +12,8 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: portable-${{ github.ref }}
-  cancel-in-progress: true
+  group: portable-preview-${{ github.ref }}
+  cancel-in-progress: false
 jobs:
   preview:
     name: ${{ matrix.platform }} preview
@@ -22,9 +22,9 @@ jobs:
       matrix:
         include:
           - platform: ios
-            os: macos-26
+            os: macos-15
           - platform: linux
-            os: ubuntu-24.04
+            os: ubuntu-22.04
           - platform: android
             os: ubuntu-24.04
     runs-on: ${{ matrix.os }}
@@ -68,6 +68,7 @@ jobs:
           test -x "$bundle/veyshell"
           ! ldd "$bundle/veyshell" | grep 'not found'
           tar czf dist/VeyShell-linux-x64.tar.gz -C "$bundle" .
+          bash tool/linux-package.sh
           set +e
           timeout 9s dbus-run-session -- xvfb-run -a "$bundle/veyshell"
           status=$?
@@ -98,5 +99,34 @@ jobs:
         with:
           name: VeyShell-${{ matrix.platform }}-preview
           path: portable/dist/
+          if-no-files-found: error
+          retention-days: 14
+  windows-bridge:
+    name: Windows profile bridge
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: portable/windows-bridge
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: portable/windows-bridge/go.mod
+          cache: false
+      - run: |
+          go mod download
+          go mod verify
+          go vet .
+          go test -race .
+          mkdir dist
+          GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -buildvcs=false -trimpath -o dist/VeyShellSync.exe .
+          cd dist && sha256sum VeyShellSync.exe > SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: VeyShell-windows-bridge-preview
+          path: portable/windows-bridge/dist/
           if-no-files-found: error
           retention-days: 14

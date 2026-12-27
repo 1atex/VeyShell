@@ -344,11 +344,16 @@ class _HomeState extends State<_Home> {
                     else ...[
                       const CustomPaint(size: Size(32, 26), painter: Mark()),
                       const SizedBox(width: 8),
-                      const Text(
-                        'VeyShell',
-                        style: TextStyle(
-                          fontSize: 21,
-                          fontWeight: FontWeight.w700,
+                      Flexible(
+                        flex: wide ? 0 : 1,
+                        child: const Text(
+                          'VeyShell',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 21,
+                            fontWeight: FontWeight.w700,
+                          ),
                         ),
                       ),
                     ],
