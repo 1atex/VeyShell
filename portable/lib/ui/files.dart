@@ -163,7 +163,7 @@ class _FilesPaneState extends State<FilesPane> {
           icon: Icon(icon, size: 20),
         );
     return Panel(
-      color: context.colors.secondaryContainer,
+      color: context.colors.surfaceContainer,
       padding: 6,
       child: LayoutBuilder(
         builder: (_, box) => box.maxHeight < 170
@@ -263,6 +263,7 @@ class _FilesPaneState extends State<FilesPane> {
                                       : e.isLink
                                       ? Icons.link
                                       : Icons.insert_drive_file_outlined,
+                                  color:folder ? context.colors.primary : context.colors.secondary,
                                   size: 20,
                                 ),
                                 title: Text(

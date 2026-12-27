@@ -7,21 +7,129 @@ private func veyRGB(_ hex: Int) -> Color {
           blue: Double(hex & 255) / 255)
 }
 
-private struct VeyHomePalette {
+struct VeyHomePalette {
     let dark: Bool
-    var base: Color { veyRGB(dark ? 0x0d1320 : 0xf2f5fa) }
-    var surface: Color { veyRGB(dark ? 0x192333 : 0xffffff) }
-    var mint: Color { veyRGB(dark ? 0x69e3c4 : 0x007360) }
-    var blue: Color { veyRGB(dark ? 0x75acff : 0x1d5fc5) }
-    var onMint: Color { dark ? veyRGB(0x062b26) : .white }
+    let id: String
+    static let names = ["mint", "ocean", "violet", "amber"]
+
+    private var tones: (background: Int, surface: Int, accent: Int, second: Int, ink: Int) {
+        switch (id, dark) {
+        case ("ocean", true): return (0x091525, 0x112940, 0x79beff, 0x54dccb, 0x061f3b)
+        case ("ocean", false): return (0xf0f6ff, 0xffffff, 0x135daf, 0x006f72, 0xffffff)
+        case ("violet", true): return (0x171325, 0x28203d, 0xc4a2ff, 0xf39ed4, 0x241039)
+        case ("violet", false): return (0xf7f3ff, 0xffffff, 0x6741ab, 0x993768, 0xffffff)
+        case ("amber", true): return (0x1c1611, 0x30251d, 0xffbd63, 0xff8f85, 0x341d04)
+        case ("amber", false): return (0xfff7ee, 0xffffff, 0x985000, 0xab3434, 0xffffff)
+        case (_, true): return (0x0d1320, 0x192333, 0x69e3c4, 0x75acff, 0x062b26)
+        case (_, false): return (0xf2f5fa, 0xffffff, 0x007360, 0x1d5fc5, 0xffffff)
+        }
+    }
+
+    var base: Color { veyRGB(tones.background) }
+    var surface: Color { veyRGB(tones.surface) }
+    var accent: Color { veyRGB(tones.accent) }
+    var second: Color { veyRGB(tones.second) }
+    var onAccent: Color { veyRGB(tones.ink) }
+}
+
+@MainActor
+private struct VeyAppearance: View {
+    @ObservedObject var model: VeyModel
+    @Environment(\.dismiss) private var dismiss
+    private var palette: VeyHomePalette { VeyHomePalette(dark: model.dark, id: model.palette) }
+
+    private func title(_ id: String) -> String {
+        switch id {
+        case "ocean": return model.tr("Ocean", "Океан")
+        case "violet": return model.tr("Violet", "Фиалка")
+        case "amber": return model.tr("Amber", "Янтарь")
+        default: return model.tr("Mint", "Мята")
+        }
+    }
+
+    private func swatch(_ id: String) -> some View {
+        let color = VeyHomePalette(dark: model.dark, id: id)
+        let chosen = model.palette == id
+        return Button {
+            if !chosen { model.call("theme", ["palette": id]) }
+        } label: {
+            HStack(spacing: 16) {
+                HStack(spacing: 7) {
+                    Image(systemName: "chevron.right").foregroundColor(color.accent)
+                    VStack(alignment: .leading, spacing: 5) {
+                        Capsule().fill(color.second).frame(width: 29, height: 4)
+                        Capsule().fill(color.accent).frame(width: 19, height: 4)
+                    }
+                }
+                .font(.system(size: 13, weight: .bold)).frame(width: 74, height: 44)
+                .background(color.base, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .accessibilityHidden(true)
+                Text(title(id)).font(.headline).foregroundColor(.primary)
+                Spacer()
+                Image(systemName: chosen ? "checkmark.circle.fill" : "circle")
+                    .font(.title3).foregroundColor(chosen ? color.accent : .secondary)
+            }
+            .padding(.vertical, 4).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(chosen ? .isSelected : [])
+    }
+
+    var body: some View {
+        NavigationView {
+            Form {
+                Section {
+                    Toggle(isOn: Binding(get: { model.dark }, set: { dark in
+                        model.call("settings", ["ru": model.ru, "dark": dark])
+                    })) {
+                        Label(model.tr("Dark mode", "Тёмный режим"), systemImage: "moon.fill")
+                    }
+                    Picker(selection: Binding(get: { model.ru }, set: { ru in
+                        model.call("settings", ["ru": ru, "dark": model.dark])
+                    })) {
+                        Text("English").tag(false)
+                        Text("Русский").tag(true)
+                    } label: {
+                        Label(model.tr("Language", "Язык"), systemImage: "globe")
+                    }
+                    .pickerStyle(.menu)
+                }.listRowBackground(palette.surface)
+                Section {
+                    ForEach(VeyHomePalette.names, id: \.self) { id in swatch(id) }
+                } header: {
+                    Text(model.tr("Color theme", "Цветовая тема"))
+                } footer: {
+                    Text(model.tr("Applies to this device only.", "Только на этом устройстве."))
+                }
+                .listRowBackground(palette.surface)
+            }
+            .modifier(VeyListBackground(palette: palette))
+            .navigationTitle(model.tr("Appearance", "Оформление"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(model.tr("Done", "Готово")) { dismiss() }
+                }
+            }
+        }
+        .navigationViewStyle(.stack)
+        .disabled(model.busy)
+        .tint(palette.accent)
+        .preferredColorScheme(model.dark ? .dark : .light)
+        .alert(model.tr("Could not save", "Не удалось сохранить"),
+               isPresented: Binding(get: { model.error != nil }, set: { if !$0 { model.error = nil } })) {
+            Button("OK") { model.error = nil }
+        } message: { Text(model.error ?? "") }
+    }
 }
 
 // A fixed coordinate system keeps the terminal, the rack and their orbit aligned
 // while the parent scales the whole drawing for compact screens and iPad.
 private struct VeyServerArt: View {
-    private let mint = veyRGB(0x69e3c4)
-    private let blue = veyRGB(0x75acff)
-    private let deep = veyRGB(0x081322)
+    let palette: VeyHomePalette
+    private var mint: Color { palette.accent }
+    private var blue: Color { palette.second }
+    private var deep: Color { palette.base }
 
     private func diagonal(_ from: Color, _ to: Color) -> LinearGradient {
         LinearGradient(colors: [from, to], startPoint: .topLeading, endPoint: .bottomTrailing)
@@ -57,7 +165,7 @@ private struct VeyServerArt: View {
                         .shadow(color: mint, radius: 5)
                 }
                 .padding(.horizontal, 12).frame(width: 118, height: 34)
-                .background(diagonal(veyRGB(0x4869a2), veyRGB(0x1e3558)),
+                .background(diagonal(blue.opacity(0.55), palette.surface),
                             in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
                     .stroke(diagonal(blue, .white.opacity(0.05)), lineWidth: 1))
@@ -117,7 +225,7 @@ private struct VeyServerArt: View {
             }.frame(maxHeight: .infinity)
         }
         .frame(width: 188, height: 129)
-        .background(diagonal(veyRGB(0x203e52), deep))
+        .background(diagonal(palette.surface, deep))
         .clipShape(frame)
         .overlay(frame.stroke(diagonal(mint, blue.opacity(0.32)), lineWidth: 1.5))
         .rotationEffect(.degrees(-6))
@@ -130,7 +238,7 @@ private struct VeyServerArt: View {
                 .font(.system(size: 59)).foregroundStyle(diagonal(.white, blue))
                 .shadow(color: blue.opacity(0.4), radius: 12, y: 6)
             Image(systemName: "lock.fill").font(.system(size: 18, weight: .semibold))
-                .foregroundColor(veyRGB(0x234576)).offset(y: 3)
+                .foregroundColor(palette.onAccent).offset(y: 3)
         }
     }
 
@@ -178,6 +286,7 @@ struct VeyHome: View {
     @State private var search = ""
     @State private var liveOnly = false
     @State private var collapsed: Set<String> = []
+    @State private var appearance = false
     @State private var editor: VeyEditorTarget?
     @State private var removing: VeyHost?
 
@@ -185,7 +294,7 @@ struct VeyHome: View {
         self.model = model
     }
 
-    private var palette: VeyHomePalette { VeyHomePalette(dark: model.dark) }
+    private var palette: VeyHomePalette { VeyHomePalette(dark: model.dark, id: model.palette) }
 
     private var groups: [VeyServerGroup] {
         let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -227,9 +336,10 @@ struct VeyHome: View {
             .tabItem { Label(syncTitle, systemImage: "icloud") }
             .tag(true)
         }
-        .tint(palette.mint)
+        .tint(palette.accent)
         .preferredColorScheme(model.dark ? .dark : .light)
         .environment(\.locale, Locale(identifier: model.ru ? "ru" : "en"))
+        .sheet(isPresented: $appearance) { VeyAppearance(model: model) }
         .sheet(item: $editor, onDismiss: { model.error = nil }) { target in
             VeyHostEditor(model: model, host: target.original) {
                 search = ""
@@ -241,8 +351,8 @@ struct VeyHome: View {
     }
 
     private var errorVisible: Binding<Bool> {
-        Binding(get: { model.error != nil && editor == nil && !model.syncPage },
-                set: { if !$0 && editor == nil && !model.syncPage { model.error = nil } })
+        Binding(get: { model.error != nil && editor == nil && !appearance && !model.syncPage },
+                set: { if !$0 && editor == nil && !appearance && !model.syncPage { model.error = nil } })
     }
 
     private var serverPage: some View {
@@ -255,6 +365,26 @@ struct VeyHome: View {
         }
         .navigationTitle(model.hosts.isEmpty ? "VeyShell" : servers)
         .navigationBarTitleDisplayMode(.large)
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if model.justLinked {
+                HStack(spacing: 10) {
+                    Image(systemName: "checkmark.icloud.fill").foregroundColor(palette.accent)
+                    Text(model.tr("Vault linked. Server list updated.", "Хранилище подключено. Список обновлён."))
+                        .font(.subheadline.weight(.medium)).fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                    Button { model.justLinked = false } label: {
+                        Image(systemName: "xmark.circle.fill").frame(width: 44, height: 44)
+                    }.accessibilityLabel(model.tr("Dismiss", "Закрыть"))
+                }
+                .padding(.leading, 16).padding(.trailing, 4).padding(.vertical, 4)
+                .background(palette.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .padding(.horizontal)
+                .task {
+                    try? await Task.sleep(nanoseconds: 6_000_000_000)
+                    if !Task.isCancelled { model.justLinked = false }
+                }
+            }
+        }
         .toolbar {
             ToolbarItem(placement: .navigationBarLeading) { preferences }
             ToolbarItemGroup(placement: .navigationBarTrailing) {
@@ -293,19 +423,7 @@ struct VeyHome: View {
     }
 
     private var preferences: some View {
-        Menu {
-            Button {
-                model.call("settings", ["ru": !model.ru, "dark": model.dark])
-            } label: {
-                Label(model.ru ? "English" : "Русский", systemImage: "globe")
-            }
-            Button {
-                model.call("settings", ["ru": model.ru, "dark": !model.dark])
-            } label: {
-                Label(model.dark ? model.tr("Light theme", "Светлая тема") : model.tr("Dark theme", "Тёмная тема"),
-                      systemImage: model.dark ? "sun.max" : "moon")
-            }
-        } label: {
+        Button { appearance = true } label: {
             Label(model.tr("Appearance and language", "Оформление и язык"), systemImage: "gearshape")
         }
     }
@@ -315,13 +433,13 @@ struct VeyHome: View {
             let scale = min(1.25, area.size.width / 350, max(0.55, area.size.height / 645))
             ScrollView {
                 VStack(spacing: 0) {
-                    VeyServerArt().scaleEffect(scale)
+                    VeyServerArt(palette: VeyHomePalette(dark: true, id: model.palette)).scaleEffect(scale)
                         .frame(width: 340 * scale, height: 236 * scale)
                         .background(
                             ZStack {
-                                Circle().fill(palette.blue.opacity(model.dark ? 0.18 : 0.15))
+                                Circle().fill(palette.second.opacity(model.dark ? 0.18 : 0.15))
                                     .offset(x: 55, y: -16)
-                                Circle().fill(palette.mint.opacity(model.dark ? 0.12 : 0.08))
+                                Circle().fill(palette.accent.opacity(model.dark ? 0.12 : 0.08))
                                     .offset(x: -64, y: 30)
                             }.blur(radius: 56 * scale)
                         )
@@ -349,7 +467,7 @@ struct VeyHome: View {
             Button { addServer() } label: {
                 Label(addTitle, systemImage: "plus").font(.headline)
                     .frame(maxWidth: .infinity, minHeight: 28)
-                    .foregroundColor(palette.onMint)
+                    .foregroundColor(palette.onAccent)
             }
             .buttonStyle(.borderedProminent).controlSize(.large)
             .buttonBorderShape(.roundedRectangle(radius: 16))
@@ -358,7 +476,7 @@ struct VeyHome: View {
                 Label(model.linked ? syncTitle : model.tr("Link another device", "Связать устройства"),
                       systemImage: "icloud")
                     .font(.body.weight(.medium)).frame(minHeight: 44)
-            }.tint(palette.blue)
+            }.tint(palette.second)
         }
         .multilineTextAlignment(.center)
     }
@@ -408,7 +526,7 @@ struct VeyHome: View {
         } label: {
             HStack {
                 Image(systemName: "chevron.right").font(.caption.bold())
-                    .rotationEffect(.degrees(hidden ? 0 : 90)).foregroundColor(palette.mint)
+                    .rotationEffect(.degrees(hidden ? 0 : 90)).foregroundColor(palette.accent)
                 Text(section.id.isEmpty ? model.tr("Ungrouped", "Без группы") : section.id)
                     .font(.subheadline.weight(.semibold))
                 Spacer()
@@ -430,9 +548,9 @@ struct VeyHome: View {
             Button { connect(host, files: false) } label: {
                 HStack(spacing: 12) {
                     Image(systemName: live ? "terminal.fill" : "server.rack")
-                        .foregroundColor(live ? palette.mint : palette.blue)
+                        .foregroundColor(live ? palette.accent : palette.second)
                         .frame(width: 40, height: 40)
-                        .background((live ? palette.mint : palette.blue).opacity(0.12),
+                        .background((live ? palette.accent : palette.second).opacity(0.12),
                                     in: RoundedRectangle(cornerRadius: 11, style: .continuous))
                     VStack(alignment: .leading, spacing: 4) {
                         Text(host.name).font(.headline)
@@ -530,7 +648,7 @@ private struct VeyHostEditor: View {
         _draft = State(initialValue: VeyEditFields(host))
     }
 
-    private var palette: VeyHomePalette { VeyHomePalette(dark: model.dark) }
+    private var palette: VeyHomePalette { VeyHomePalette(dark: model.dark, id: model.palette) }
 
     private var groups: [String] {
         let names = model.hosts.map(\.group).filter { !$0.isEmpty }
@@ -575,8 +693,11 @@ private struct VeyHostEditor: View {
                 } header: {
                     Text("SSH")
                 } footer: {
-                    Text(model.tr("Enter credentials when connecting. Passwords and private keys stay on this device.",
-                                  "Введите данные для входа при подключении. Пароли и приватные ключи останутся на этом устройстве."))
+                    Text(model.syncSecrets
+                         ? model.tr("Password and key sync is enabled. Verify the host fingerprint on each device.",
+                                    "Синхронизация паролей и ключей включена. Проверьте отпечаток сервера на каждом устройстве.")
+                         : model.tr("Enter credentials when connecting. Credential sync is off on this device.",
+                                    "Введите данные для входа при подключении. Синхронизация паролей и ключей здесь отключена."))
                 }.listRowBackground(palette.surface)
             }
             .modifier(VeyListBackground(palette: palette))
@@ -596,7 +717,7 @@ private struct VeyHostEditor: View {
             }
         }
         .navigationViewStyle(.stack)
-        .tint(palette.mint)
+        .tint(palette.accent)
         .preferredColorScheme(model.dark ? .dark : .light)
         .disabled(model.busy)
         .interactiveDismissDisabled(model.busy)

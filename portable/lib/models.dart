@@ -45,7 +45,7 @@ class Host {
     );
   }
 
-  // This whitelist is the complete public payload of a profile before encryption.
+  // Metadata only. Fingerprints never leave the device.
   Map<String, Object> profile() => {
     'id': id,
     'name': name,
@@ -88,4 +88,21 @@ class Credentials {
     this.privateKey = '',
     this.passphrase = '',
   });
+
+  bool get empty =>
+      password.isEmpty && privateKey.isEmpty && passphrase.isEmpty;
+  bool sameAs(Credentials other) =>
+      password == other.password &&
+      privateKey == other.privateKey &&
+      passphrase == other.passphrase;
+  Map<String, String> fields() => {
+    'password': password,
+    'privateKey': privateKey,
+    'passphrase': passphrase,
+  };
+  factory Credentials.fromFields(Map<String, dynamic> data) => Credentials(
+    password: data['password'] as String,
+    privateKey: data['privateKey'] as String,
+    passphrase: data['passphrase'] as String,
+  );
 }

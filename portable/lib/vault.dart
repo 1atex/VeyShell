@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 import 'package:cryptography/cryptography.dart';
+import 'package:dartssh2/dartssh2.dart' show SSHKeyPair;
 import 'models.dart';
 
 const maxBlob = 1 << 20;
@@ -39,6 +40,46 @@ Future<List<int>> unseal(List<int> blob, SecretKey key, String aad) async {
   }
 }
 
+typedef VaultSnapshot = ({List<Host> hosts, Map<String, Credentials>? secrets});
+
+const _openSshLabel = 'OPENSSH PRIVATE KEY';
+
+void checkSecrets(List<Host> hosts, Map<String, Credentials> secrets) {
+  final accounts = <(String, int, String), Credentials>{};
+  if (secrets.length != hosts.length) throw const LibraryError('invalid');
+  for (final h in hosts) {
+    final c = secrets[h.id] ?? (throw const LibraryError('invalid'));
+    if (c.fields().values.any((text) => text.contains('\x00')) ||
+        utf8.encode(c.password).length > 2560 ||
+        utf8.encode(c.passphrase).length > 2560 ||
+        utf8.encode(c.privateKey).length > 65536 ||
+        (c.privateKey.isEmpty && c.passphrase.isNotEmpty) ||
+        (c.privateKey.isNotEmpty &&
+            (!c.privateKey.trim().startsWith(
+                  '-----BEGIN $_openSshLabel-----',
+                ) ||
+                !c.privateKey.trim().endsWith(
+                  '-----END $_openSshLabel-----',
+                )))) {
+      throw const LibraryError('secretFormat');
+    }
+    final account = (h.host.toLowerCase(), h.port, h.user);
+    if (c.privateKey.isNotEmpty) {
+      try {
+        if (!SSHKeyPair.isEncryptedPem(c.privateKey) &&
+            c.passphrase.isNotEmpty) {
+          throw const LibraryError('secretFormat');
+        }
+      } catch (_) {
+        throw const LibraryError('secretFormat');
+      }
+    }
+    if (!(accounts[account] ?? c).sameAs(c))
+      throw const LibraryError('secretAlias');
+    accounts[account] = c;
+  }
+}
+
 class VaultKeys {
   final String id, token;
   final SecretKey _content;
@@ -69,30 +110,65 @@ class VaultKeys {
     }
   }
 
-  Future<Uint8List> encrypt(List<Host> hosts, int revision) async {
+  Future<Uint8List> encrypt(
+    List<Host> hosts,
+    int revision, {
+    Map<String, Credentials>? secrets,
+  }) async {
+    validateHosts(hosts);
+    if (secrets != null) checkSecrets(hosts, secrets);
     final data = utf8.encode(
       jsonEncode({
-        'schema': 1,
-        'hosts': [for (final h in hosts) h.profile()],
+        'schema': secrets == null ? 1 : 2,
+        'hosts': [
+          for (final h in hosts)
+            {
+              ...h.profile(),
+              if (secrets != null) 'credentials': secrets[h.id]!.fields(),
+            },
+        ],
       }),
     );
-    if (data.length + 40 > maxBlob) throw const LibraryError('tooLarge');
-    return seal(data, _content, '$_domain|$id|$revision');
+    try {
+      if (data.length + 40 > maxBlob) throw const LibraryError('tooLarge');
+      return await seal(data, _content, '$_domain|$id|$revision');
+    } finally {
+      data.fillRange(0, data.length, 0);
+    }
   }
 
-  Future<List<Host>> decrypt(List<int> bytes, int revision) async {
+  Future<List<Host>> decrypt(List<int> bytes, int revision) async =>
+      (await open(bytes, revision)).hosts;
+
+  Future<VaultSnapshot> open(List<int> bytes, int revision) async {
     if (bytes.length > maxBlob) throw const LibraryError('tooLarge');
     final data = await unseal(bytes, _content, '$_domain|$id|$revision');
     try {
       final o = jsonDecode(utf8.decode(data)) as Map<String, dynamic>;
-      if (o['schema'] != 1) throw const LibraryError('invalid');
-      final hosts = (o['hosts'] as List)
-          .map((v) => Host.fromProfile(v))
-          .toList();
+      final schema = o['schema'] as int;
+      if (o.length != 2 || (schema != 1 && schema != 2)) {
+        throw const LibraryError('invalid');
+      }
+      final hosts = <Host>[];
+      final secrets = schema == 2 ? <String, Credentials>{} : null;
+      for (final row in (o['hosts'] as List).cast<Map<String, dynamic>>()) {
+        if (row.length != (schema == 2 ? 7 : 6))
+          throw const LibraryError('invalid');
+        final h = Host.fromProfile(row);
+        hosts.add(h);
+        if (secrets != null) {
+          final fields = row['credentials'] as Map<String, dynamic>;
+          if (fields.length != 3) throw const LibraryError('invalid');
+          secrets[h.id] = Credentials.fromFields(fields);
+        }
+      }
       validateHosts(hosts);
-      return hosts;
+      if (secrets != null) checkSecrets(hosts, secrets);
+      return (hosts: hosts, secrets: secrets);
     } catch (_) {
       throw const LibraryError('invalid');
+    } finally {
+      data.fillRange(0, data.length, 0);
     }
   }
 }

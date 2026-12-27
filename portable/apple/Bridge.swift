@@ -20,11 +20,19 @@ final class VeyModel: ObservableObject {
     @Published var error: String?
     @Published var ru = false
     @Published var dark = true
+    @Published var palette = "mint"
     @Published var canJoin = false
     @Published var linked = false
     @Published var revision = 0
     @Published var dirty = false
     @Published var syncPage = false
+    @Published var autoSync = false
+    @Published var syncSecrets = false
+    @Published var remoteSecrets = false
+    @Published var syncConflict = false
+    @Published var syncError: String?
+    @Published var autoBusy = false
+    @Published var justLinked = false
     private let channel: FlutterMethodChannel
     private var screen: UIHostingController<VeyHome>?
     private var showHome = false
@@ -62,6 +70,13 @@ final class VeyModel: ObservableObject {
         showHome = data["visible"] as? Bool == true
         ru = data["ru"] as? Bool == true
         dark = data["dark"] as? Bool == true
+        palette = data["palette"] as? String ?? "mint"
+        autoSync = data["autoSync"] as? Bool == true
+        syncSecrets = data["syncSecrets"] as? Bool == true
+        remoteSecrets = data["remoteSecrets"] as? Bool == true
+        syncConflict = data["syncConflict"] as? Bool == true
+        syncError = data["syncError"] as? String
+        autoBusy = data["autoBusy"] as? Bool == true
         linked = data["linked"] as? Bool == true
         revision = data["revision"] as? Int ?? 0
         dirty = data["dirty"] as? Bool == true
@@ -119,7 +134,7 @@ final class VeyModel: ObservableObject {
             #endif
         }
         view.overrideUserInterfaceStyle = dark ? .dark : .light
-        view.view.backgroundColor = dark ? UIColor(red: 0.06, green: 0.09, blue: 0.10, alpha: 1) : .systemBackground
+        view.view.backgroundColor = UIColor(VeyHomePalette(dark: dark, id: palette).base)
         view.view.isHidden = false
         root.view.bringSubviewToFront(view.view)
     }

@@ -94,7 +94,7 @@ class _Files extends SshSession {
       : [_File('$path/index.html')];
 }
 
-class DemoBook extends ChangeNotifier implements HostLibrary {
+class DemoBook extends HostLibrary {
   DemoBook(this.hosts);
   @override
   final List<Host> hosts;
@@ -114,9 +114,6 @@ class DemoBook extends ChangeNotifier implements HostLibrary {
     hosts.add(host);
     notifyListeners();
   }
-
-  @override
-  dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
 }
 
 const snapshots = String.fromEnvironment('VEY_PREVIEW');

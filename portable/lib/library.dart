@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:cryptography/cryptography.dart';
@@ -110,6 +111,51 @@ class HostLibrary extends ChangeNotifier {
   bool get dirty => _dirty;
   bool get linked => _code != null;
   int get revision => _revision;
+  String _palette = 'mint';
+  String get palette => _palette;
+  static const palettes = ['mint', 'ocean', 'violet', 'amber'];
+  bool _autoSync = false, _syncSecrets = false, _remoteSecrets = false;
+  bool _autoBusy = false, _foreground = false, _secretReview = false;
+  int _generation = 0;
+  int? _against;
+  LibraryError? _syncError;
+  Timer? _timer;
+  bool get autoSync => _autoSync;
+  bool get syncSecrets => _syncSecrets;
+  bool get remoteSecrets => _remoteSecrets;
+  bool get autoBusy => _autoBusy;
+  bool get syncConflict => _against != null;
+  LibraryError? get syncError => _syncError;
+  bool get _watching => _ready && linked && autoSync && _foreground;
+
+  void watch(bool foreground) {
+    _foreground = foreground;
+    _schedule(immediate: true);
+  }
+
+  void _schedule({bool immediate = false, bool periodic = false}) {
+    _timer?.cancel();
+    _timer = null;
+    if (!_watching || syncConflict) return;
+    _timer = Timer(
+      immediate
+          ? Duration.zero
+          : periodic
+          ? const Duration(seconds: 60)
+          : const Duration(seconds: 2),
+      () {
+        _timer = null;
+        unawaited(syncNow());
+      },
+    );
+  }
+
+  @override
+  void dispose() {
+    watch(false);
+    super.dispose();
+  }
+
   List<Host> get hosts => [for (final e in _entries.values) e.host];
   String newId() => encodeKey(randomBytes(16));
 
@@ -153,7 +199,16 @@ class HostLibrary extends ChangeNotifier {
     _lastRevision = data?['lastRevision'] ?? 0;
     _revision = data?['revision'] ?? 0;
     _dirty = data?['dirty'] ?? false;
+    _palette = palettes.contains(data?['palette']) ? data!['palette'] : 'mint';
+    _autoSync = linked && data?['autoSync'] == true;
+    _syncSecrets = linked && data?['syncSecrets'] == true;
+    _remoteSecrets = linked && data?['remoteSecrets'] == true;
+    _secretReview = linked && data?['secretReview'] == true;
+    _generation++;
+    _against = null;
+    _syncError = null;
     _ready = true;
+    _schedule(immediate: true);
     notifyListeners();
   }, init: true);
 
@@ -163,6 +218,13 @@ class HostLibrary extends ChangeNotifier {
     int rev,
     bool changed, {
     String? detach,
+    String? color,
+    bool? automatic,
+    bool? share,
+    bool? hasSecrets,
+    bool? pending,
+    bool reset = false,
+    bool schedule = false,
   }) async {
     final previous = code != null ? null : detach ?? _detachedId;
     final floor = previous == null
@@ -171,8 +233,20 @@ class HostLibrary extends ChangeNotifier {
         ? _lastRevision
         : revision;
     validateHosts(entries.values.map((e) => e.host).toList());
+    final settings = (
+      palette: color ?? palette,
+      auto: code != null && (automatic ?? autoSync),
+      secrets: code != null && (share ?? syncSecrets),
+      remote: code != null && (hasSecrets ?? remoteSecrets),
+      pending: code != null && (pending ?? _secretReview),
+    );
     await _local.write({
       'schema': 1,
+      'palette': settings.palette,
+      'autoSync': settings.auto,
+      'syncSecrets': settings.secrets,
+      'remoteSecrets': settings.remote,
+      'secretReview': settings.pending,
       'code': code,
       'detachedId': previous,
       'lastRevision': floor,
@@ -190,11 +264,22 @@ class HostLibrary extends ChangeNotifier {
       ],
     });
     _entries = entries;
+    _generation++;
+    _palette = settings.palette;
+    _autoSync = settings.auto;
+    _syncSecrets = settings.secrets;
+    _remoteSecrets = settings.remote;
+    _secretReview = settings.pending;
+    if (reset || code == null) {
+      _against = null;
+      _syncError = null;
+    }
     _code = code;
     _detachedId = previous;
     _lastRevision = floor;
     _revision = rev;
     _dirty = changed;
+    if (schedule || !_watching) _schedule();
     notifyListeners();
   }
 
@@ -207,7 +292,10 @@ class HostLibrary extends ChangeNotifier {
       host.profile(),
     ).copyWith(fingerprint: same ? old.host.fingerprint : null);
     final profileChanged =
-        !same || old.host.name != host.name || old.host.group != host.group;
+        !same ||
+        old.host.name != host.name ||
+        old.host.group != host.group ||
+        (syncSecrets && !old.credentials.sameAs(credentials));
     final entry = (
       host: h,
       credentials: old != null && !same ? const Credentials() : credentials,
@@ -217,10 +305,18 @@ class HostLibrary extends ChangeNotifier {
       _code,
       revision,
       dirty || (linked && profileChanged),
+      schedule: profileChanged,
     );
   });
-  Future<void> remove(String id) =>
-      _run(() => _commit({..._entries}..remove(id), _code, revision, linked));
+  Future<void> remove(String id) => _run(
+    () => _commit(
+      {..._entries}..remove(id),
+      _code,
+      revision,
+      linked,
+      schedule: true,
+    ),
+  );
 
   Future<void> pin(String id, String fingerprint) => _run(() async {
     final e = _entries[id];
@@ -244,64 +340,274 @@ class HostLibrary extends ChangeNotifier {
 
   String get _linkedCode => _code ?? (throw const LibraryError('missing'));
   Future<String> recoveryKey() async => _linkedCode;
-  Future<String> createVault() => _run(() async {
+  Future<void> theme(String value) => _run(() async {
+    if (!palettes.contains(value)) throw const LibraryError('invalid');
+    await _commit(_entries, _code, revision, dirty, color: value);
+  });
+
+  Future<void> setAuto(bool enabled) => _run(() async {
+    if (!linked) throw const LibraryError('missing');
+    await _commit(
+      _entries,
+      _code,
+      revision,
+      dirty,
+      automatic: enabled,
+      schedule: true,
+    );
+  });
+
+  Future<void> setSecrets(bool enabled) => _run(() async {
+    if (!linked) throw const LibraryError('missing');
+    if (enabled == syncSecrets) return;
+    // Never push empty local credentials over a v2 vault on first opt-in.
+    await _commit(
+      _entries,
+      _code,
+      revision,
+      dirty || (enabled && !remoteSecrets),
+      share: enabled,
+      pending: enabled && remoteSecrets,
+      schedule: true,
+      reset: true,
+    );
+  });
+
+  Map<String, Credentials> get _credentials =>
+      _entries.map((id, e) => MapEntry(id, e.credentials));
+
+  Future<String> createVault({bool share = false}) => _run(() async {
     if (linked) throw const LibraryError('conflict');
     final code = newRecoveryKey();
     final k = await VaultKeys.derive(code);
-    final blob = await k.encrypt(hosts, 1);
-    // Persist the only recovery key before starting the network write. A
-    // lost reply is recoverable via pull, or retry create with the same id.
-    await _commit(_entries, code, 0, true);
-    await _transport.request(k, 'PUT', expected: 0, bytes: blob);
-    await _commit(_entries, code, 1, false);
+    final blob = await k.encrypt(
+      hosts,
+      1,
+      secrets: share ? _credentials : null,
+    );
+    // Persist the only recovery key before starting the network write.
+    await _commit(
+      _entries,
+      code,
+      0,
+      true,
+      automatic: true,
+      share: share,
+      hasSecrets: false,
+      reset: true,
+    );
+    try {
+      await _transport.request(k, 'PUT', expected: 0, bytes: blob);
+      await _commit(_entries, code, 1, false, hasSecrets: share);
+    } finally {
+      _schedule(periodic: true);
+    }
     return code;
   });
 
-  Future<void> joinVault(String key, {bool replaceDetached = false}) =>
-      _run(() async {
-        if (!canJoin || (_entries.isNotEmpty && !replaceDetached))
-          throw const LibraryError('notEmpty');
-        await _download(key.trim());
-      });
-
-  Future<void> _download(String code) async {
+  Future<void> joinVault(
+    String key, {
+    bool replaceDetached = false,
+    bool share = false,
+  }) => _run(() async {
+    if (!canJoin || (_entries.isNotEmpty && !replaceDetached))
+      throw const LibraryError('notEmpty');
+    final code = key.trim();
     final keys = await VaultKeys.derive(code);
-    if (!linked && _entries.isNotEmpty && keys.id != _detachedId) {
+    if (_entries.isNotEmpty && keys.id != _detachedId) {
       throw const LibraryError('notEmpty');
     }
+    final (rev, snapshot) = await _read(keys);
+    await _accept(code, rev, snapshot, share: share, joining: true);
+  });
+
+  Future<(int, VaultSnapshot)> _read(VaultKeys keys) async {
     final (rev, blob) = await _transport.request(keys, 'GET');
     if (rev < revision ||
         rev < 1 ||
-        (keys.id == _detachedId && rev < _lastRevision))
+        (keys.id == _detachedId && rev < _lastRevision)) {
       throw const LibraryError('conflict');
-    final list = await keys.decrypt(blob, rev);
+    }
+    final snapshot = await keys.open(blob, rev);
+    if (remoteSecrets && snapshot.secrets == null)
+      throw const LibraryError('invalid');
+    return (rev, snapshot);
+  }
+
+  Never _conflict(int rev) {
+    _against = rev;
+    _syncError = const LibraryError('conflict');
+    _schedule();
+    notifyListeners();
+    throw _syncError!;
+  }
+
+  Future<void> _accept(
+    String code,
+    int rev,
+    VaultSnapshot snapshot, {
+    required bool share,
+    bool joining = false,
+    bool automatic = false,
+  }) async {
     final updated = <String, _Entry>{};
-    for (final h in list) {
+    for (final h in snapshot.hosts) {
       final old = _entries[h.id];
       final trusted = old != null && old.host.sameEndpoint(h);
+      final received = share ? (snapshot.secrets?[h.id]) : null;
       updated[h.id] = (
         host: h.copyWith(fingerprint: trusted ? old.host.fingerprint : null),
-        credentials: trusted ? old.credentials : const Credentials(),
+        credentials:
+            received ?? (trusted ? old.credentials : const Credentials()),
       );
     }
-    await _commit(updated, code, rev, false);
+    if (automatic) {
+      for (final e in _entries.values) {
+        final next = updated[e.host.id];
+        if (!e.credentials.empty &&
+            (next == null ||
+                !next.host.sameEndpoint(e.host) ||
+                !e.credentials.sameAs(next.credentials))) {
+          _conflict(rev);
+        }
+      }
+    }
+    await _commit(
+      updated,
+      code,
+      rev,
+      false,
+      automatic: joining ? true : autoSync,
+      share: share,
+      hasSecrets: snapshot.secrets != null,
+      pending: false,
+      reset: true,
+    );
+    if (!automatic) _schedule(periodic: true);
   }
 
   Future<void> pull({bool discardLocal = false}) => _run(() async {
+    if (autoBusy) throw const LibraryError('busy');
     if (dirty && !discardLocal) throw const LibraryError('dirty');
-    await _download(_linkedCode);
-  });
-  Future<void> push() => _run(() async {
     final keys = await VaultKeys.derive(_linkedCode);
-    final bytes = await keys.encrypt(hosts, revision + 1);
-    await _transport.request(keys, 'PUT', expected: revision, bytes: bytes);
-    await _commit(_entries, _code, revision + 1, false);
+    final (rev, snapshot) = await _read(keys);
+    if (_against != null && rev != _against) _conflict(rev);
+    await _accept(_linkedCode, rev, snapshot, share: syncSecrets);
   });
+
+  Future<void> push({bool force = false}) => _run(() async {
+    if (autoBusy) throw const LibraryError('busy');
+    final keys = await VaultKeys.derive(_linkedCode);
+    var expected = revision;
+    if (revision > 0 || syncConflict) {
+      final (rev, snapshot) = await _read(keys);
+      if (snapshot.secrets != null && !syncSecrets) {
+        throw const LibraryError('secretsRequired');
+      }
+      if ((rev != revision || _secretReview || syncConflict) &&
+          (!force || rev != _against))
+        _conflict(rev);
+      expected = rev;
+    }
+    final bytes = await keys.encrypt(
+      hosts,
+      expected + 1,
+      secrets: syncSecrets ? _credentials : null,
+    );
+    await _transport.request(keys, 'PUT', expected: expected, bytes: bytes);
+    await _commit(
+      _entries,
+      _code,
+      expected + 1,
+      false,
+      hasSecrets: syncSecrets,
+      pending: false,
+      reset: true,
+    );
+    _schedule(periodic: true);
+  });
+
+  // Poll without locking local edits. Discard a stale GET and retain changes
+  // made while a conditional PUT was in flight for the next revision.
+  Future<void> syncNow() async {
+    if (!_watching || syncConflict) return;
+    if (_busy || autoBusy) {
+      _schedule();
+      return;
+    }
+    final code = _linkedCode;
+    final start = _generation;
+    final expected = revision;
+    final share = syncSecrets;
+    bool stale() => _busy || !_watching || start != _generation;
+    _autoBusy = true;
+    notifyListeners();
+    try {
+      final keys = await VaultKeys.derive(code);
+      if (stale()) return;
+      if (expected > 0) {
+        final (rev, snapshot) = await _read(keys);
+        if (stale()) return;
+        if (rev != expected || _secretReview) {
+          if (dirty) _conflict(rev);
+          await _run(
+            () => _accept(code, rev, snapshot, share: share, automatic: true),
+          );
+          return;
+        }
+        if (!dirty) {
+          _syncError = null;
+          return;
+        }
+        if (snapshot.secrets != null && !share) {
+          throw const LibraryError('secretsRequired');
+        }
+      }
+      final bytes = await keys.encrypt(
+        hosts,
+        expected + 1,
+        secrets: share ? _credentials : null,
+      );
+      if (stale()) return;
+      await _transport.request(keys, 'PUT', expected: expected, bytes: bytes);
+      if (_busy || _code != code || expected != revision) return;
+      await _run(
+        () => _commit(
+          _entries,
+          code,
+          expected + 1,
+          _generation != start && dirty,
+          hasSecrets: share,
+          reset: true,
+        ),
+      );
+    } catch (e) {
+      if (_code != code || start != _generation) return;
+      _syncError = e is LibraryError ? e : const LibraryError('offline');
+      if (_syncError?.code == 'conflict' && _against == null) {
+        // A competing PUT (or a lost first reply) needs a fresh authenticated
+        // revision before the user may choose which copy wins.
+        try {
+          final (rev, _) = await _read(await VaultKeys.derive(code));
+          if (!stale()) _against = rev;
+        } catch (_) {
+          // Unavailable/rolled-back storage: retry without forcing a write.
+        }
+      }
+    } finally {
+      _autoBusy = false;
+      if (_timer == null) _schedule(periodic: true);
+      notifyListeners();
+    }
+  }
+
   Future<void> unlink() => _run(() async {
+    if (autoBusy) throw const LibraryError('busy');
     final keys = await VaultKeys.derive(_linkedCode);
     await _commit(_entries, null, 0, false, detach: keys.id);
   });
   Future<void> deleteVault() => _run(() async {
+    if (autoBusy) throw const LibraryError('busy');
     if (revision == 0) throw const LibraryError('conflict');
     await _transport.request(
       await VaultKeys.derive(_linkedCode),

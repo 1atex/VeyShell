@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'package:dartssh2/dartssh2.dart' show SSHKeyPair;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -40,16 +41,27 @@ class _VeyShellState extends State<VeyShell> with WidgetsBindingObserver {
   Locale? _locale;
   bool _dark = true;
   bool _hidden = false;
+  String _palette = 'mint';
+
+  void _updateColors() {
+    if (_palette != widget.library.palette) {
+      setState(() => _palette = widget.library.palette);
+    }
+  }
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    widget.library.addListener(_updateColors);
+    widget.library.watch(true);
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    widget.library.removeListener(_updateColors);
+    widget.library.watch(false);
     super.dispose();
   }
 
@@ -61,6 +73,7 @@ class _VeyShellState extends State<VeyShell> with WidgetsBindingObserver {
         (state == AppLifecycleState.inactive &&
             (Platform.isIOS || Platform.isAndroid));
     if (hide != _hidden) setState(() => _hidden = hide);
+    widget.library.watch(!hide);
   }
 
   @override
@@ -70,7 +83,7 @@ class _VeyShellState extends State<VeyShell> with WidgetsBindingObserver {
     localizationsDelegates: GlobalMaterialLocalizations.delegates,
     supportedLocales: const [Locale('en'), Locale('ru')],
     locale: _locale,
-    theme: veyTheme(_dark),
+    theme: veyTheme(_dark, _palette),
     builder: (context, child) => Stack(
       fit: StackFit.expand,
       children: [
@@ -186,10 +199,18 @@ class _HomeState extends State<_Home> {
       var credentials = await book.credentials(host.id);
       if (!current()) return;
       var remember = false;
-      if (credentials.password.isEmpty && credentials.privateKey.isEmpty) {
+      final needsPhrase =
+          credentials.privateKey.isNotEmpty &&
+          credentials.passphrase.isEmpty &&
+          SSHKeyPair.isEncryptedPem(credentials.privateKey);
+      if (credentials.empty || needsPhrase) {
         final response = await showDialog<(Credentials, bool)>(
           context: context,
-          builder: (_) => LoginPrompt(host),
+          builder: (_) => LoginPrompt(
+            host,
+            synced: book.syncSecrets,
+            storedKey: needsPhrase ? credentials : null,
+          ),
         );
         if (response == null || !current()) return;
         credentials = response.$1;
@@ -391,6 +412,17 @@ class _HomeState extends State<_Home> {
                   ],
                 ),
                 actions: [
+                  if (book.linked &&
+                      !compact &&
+                      (book.syncConflict || book.syncError != null))
+                    IconButton(
+                      onPressed: () => navigate(2),
+                      tooltip: t('Review sync', 'Проверить синхронизацию'),
+                      icon: Icon(
+                        Icons.cloud_off_outlined,
+                        color: context.colors.error,
+                      ),
+                    ),
                   if (!wide && !compact && sessions.isNotEmpty)
                     IconButton(
                       onPressed: () => navigate(1),
@@ -416,10 +448,43 @@ class _HomeState extends State<_Home> {
                               : t('Dark theme', 'Тёмная тема'),
                         ),
                       ),
+                      const PopupMenuDivider(),
+                      for (final (id, label) in [
+                        ('mint', t('Mint', 'Мята')),
+                        ('ocean', t('Ocean', 'Океан')),
+                        ('violet', t('Violet', 'Фиалка')),
+                        ('amber', t('Amber', 'Янтарь')),
+                      ])
+                        PopupMenuItem(
+                          value: id,
+                          child: Row(
+                            children: [
+                              Icon(
+                                Icons.circle,
+                                size: 18,
+                                color: veyTheme(
+                                  context.colors.brightness == Brightness.dark,
+                                  id,
+                                ).colorScheme.primary,
+                              ),
+                              const SizedBox(width: 12),
+                              Expanded(child: Text(label)),
+                              if (book.palette == id)
+                                const Icon(Icons.check, size: 18),
+                            ],
+                          ),
+                        ),
                     ],
-                    onSelected: (s) => s == 'theme'
-                        ? widget.onTheme()
-                        : widget.onLanguage(!context.ru),
+                    onSelected: (s) async {
+                      if (s == 'theme') return widget.onTheme();
+                      if (s == 'language')
+                        return widget.onLanguage(!context.ru);
+                      try {
+                        await book.theme(s);
+                      } catch (e) {
+                        if (context.mounted) context.notify(context.error(e));
+                      }
+                    },
                   ),
                 ],
               ),

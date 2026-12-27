@@ -214,8 +214,15 @@ class _ProfileEditorState extends State<ProfileEditor> {
 }
 
 class LoginPrompt extends StatefulWidget {
-  const LoginPrompt(this.host, {super.key});
+  const LoginPrompt(
+    this.host, {
+    super.key,
+    this.storedKey,
+    this.synced = false,
+  });
   final Host host;
+  final Credentials? storedKey;
+  final bool synced;
 
   @override
   State<LoginPrompt> createState() => _LoginPromptState();
@@ -227,6 +234,15 @@ class _LoginPromptState extends State<LoginPrompt> {
   bool _key = false;
   bool _remember = false;
   String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.storedKey != null) {
+      _privateKey = widget.storedKey!.privateKey;
+      _key = true;
+    }
+  }
 
   @override
   void dispose() {
@@ -294,7 +310,11 @@ class _LoginPromptState extends State<LoginPrompt> {
       return;
     }
     final auth = _key
-        ? Credentials(privateKey: _privateKey, passphrase: _password.text)
+        ? Credentials(
+            privateKey: _privateKey,
+            passphrase: _password.text,
+            password: widget.storedKey?.password ?? '',
+          )
         : Credentials(password: _password.text);
     Navigator.pop(context, (auth, _remember));
   }
@@ -312,39 +332,41 @@ class _LoginPromptState extends State<LoginPrompt> {
           children: [
             Text(address(widget.host)),
             const SizedBox(height: 12),
-            SegmentedButton<bool>(
-              segments: [
-                ButtonSegment(
-                  value: false,
-                  label: Text(t('Password', 'Пароль')),
-                ),
-                ButtonSegment(value: true, label: Text(t('Key', 'Ключ'))),
-              ],
-              selected: {_key},
-              onSelectionChanged: (choice) => setState(() {
-                _key = choice.single;
-                _password.clear();
-                _privateKey = '';
-                _error = null;
-              }),
-            ),
+            if (widget.storedKey == null)
+              SegmentedButton<bool>(
+                segments: [
+                  ButtonSegment(
+                    value: false,
+                    label: Text(t('Password', 'Пароль')),
+                  ),
+                  ButtonSegment(value: true, label: Text(t('Key', 'Ключ'))),
+                ],
+                selected: {_key},
+                onSelectionChanged: (choice) => setState(() {
+                  _key = choice.single;
+                  _password.clear();
+                  _privateKey = '';
+                  _error = null;
+                }),
+              ),
             const SizedBox(height: 12),
             if (_key) ...[
               if (_privateKey.isNotEmpty)
                 Text(t('Private key loaded', 'Приватный ключ загружен')),
-              Wrap(
-                spacing: 8,
-                children: [
-                  OutlinedButton(
-                    onPressed: () => _readKey(false),
-                    child: Text(t('Open key file', 'Файл ключа')),
-                  ),
-                  OutlinedButton(
-                    onPressed: () => _readKey(true),
-                    child: Text(t('Paste key', 'Вставить ключ')),
-                  ),
-                ],
-              ),
+              if (widget.storedKey == null)
+                Wrap(
+                  spacing: 8,
+                  children: [
+                    OutlinedButton(
+                      onPressed: () => _readKey(false),
+                      child: Text(t('Open key file', 'Файл ключа')),
+                    ),
+                    OutlinedButton(
+                      onPressed: () => _readKey(true),
+                      child: Text(t('Paste key', 'Вставить ключ')),
+                    ),
+                  ],
+                ),
               const SizedBox(height: 12),
             ],
             TextField(
@@ -365,7 +387,12 @@ class _LoginPromptState extends State<LoginPrompt> {
               contentPadding: EdgeInsets.zero,
               value: _remember,
               title: Text(
-                t('Remember on this device', 'Запомнить на устройстве'),
+                widget.synced
+                    ? t(
+                        'Save and sync login',
+                        'Сохранить и синхронизировать данные входа',
+                      )
+                    : t('Remember on this device', 'Запомнить на устройстве'),
               ),
               onChanged: (v) => setState(() => _remember = v ?? false),
             ),

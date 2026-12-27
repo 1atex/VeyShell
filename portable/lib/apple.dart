@@ -16,6 +16,15 @@ extension _AppleHome on _HomeState {
       'revision': book.revision,
       'canJoin': book.canJoin,
       'linked': book.linked,
+      'palette': book.palette,
+      'syncConflict': book.syncConflict,
+      'syncSecrets': book.syncSecrets,
+      'remoteSecrets': book.remoteSecrets,
+      'autoSync': book.autoSync,
+      'autoBusy': book.autoBusy,
+      'syncError': book.syncError == null
+          ? null
+          : context.error(book.syncError!),
       if (visible && _notice != null) 'error': _notice,
       if (visible && _nativeSync != null) 'sync': _nativeSync,
     };
@@ -56,18 +65,31 @@ extension _AppleHome on _HomeState {
           if ((context.colors.brightness == Brightness.dark) != a['dark'])
             widget.onTheme();
           break;
+        case 'theme':
+          await book.theme(a['palette'] as String);
+          break;
+        case 'setAuto':
+          await book.setAuto(a['enabled'] == true);
+          break;
+        case 'setSecrets':
+          await book.setSecrets(a['enabled'] == true);
+          break;
+        case 'syncNow':
+          await book.syncNow();
+          break;
         case 'create':
-          return await book.createVault();
+          return await book.createVault(share: a['enabled'] == true);
         case 'reveal':
           return await book.recoveryKey();
         case 'join':
           await book.joinVault(
             a['key'] as String,
             replaceDetached: a['replaceDetached'] == true,
+            share: a['enabled'] == true,
           );
           break;
         case 'push':
-          await book.push();
+          await book.push(force: a['force'] == true);
           break;
         case 'pull':
           await book.pull(discardLocal: a['discardLocal'] == true);

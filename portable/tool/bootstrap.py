@@ -46,6 +46,10 @@ def ios(base):
         CFBundleDisplayName=BRAND,
         CFBundleName=BRAND,
         CFBundleLocalizations=["en", "ru"],
+        NSCameraUsageDescription=(
+            "Scan a VeyShell QR code from your other device to link its encrypted server vault. "
+            "Сканируйте QR-код VeyShell с другого устройства для подключения зашифрованного хранилища."
+        ),
         NSLocalNetworkUsageDescription=(
             "Connect to the SSH and SFTP servers you select on your local network. "
             "Для подключения по SSH и SFTP к выбранным вами серверам в локальной сети."
@@ -109,7 +113,7 @@ def ios(base):
             "\n    veyModel = VeyModel(messenger: engineBridge.applicationRegistrar.messenger())")
     # Compile native sources in the template's existing target. No pbxproj UUIDs.
     with delegate.open("a", encoding="utf-8") as output:
-        for source in ("Bridge", "Home", "Sync"):
+        for source in ("Bridge", "Home", "Sync", "Scanner"):
             code = (ROOT / "apple" / (source + ".swift")).read_text(encoding="utf-8")
             output.write(f'\n#sourceLocation(file: "{source}.swift", line: 1)\n{code}\n#sourceLocation()\n')
 

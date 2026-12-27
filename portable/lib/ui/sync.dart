@@ -16,8 +16,13 @@ class _SyncPageState extends State<SyncPage> {
   String? message;
   bool error = false;
 
+  String get warning => context.tr(
+    'Passwords, OpenSSH private keys and passphrases will be encrypted on this device. Anyone with your recovery key can decrypt them and sign in to your servers.',
+    'Пароли, приватные ключи OpenSSH и пароли ключей шифруются на устройстве. Любой, у кого есть ключ восстановления, сможет их прочесть и войти на ваши серверы.',
+  );
+
   Future<void> run(Future<void> Function() task, String success) async {
-    if (busy) return;
+    if (busy || book.autoBusy) return;
     setState(() {
       busy = true;
       message = null;
@@ -77,22 +82,42 @@ class _SyncPageState extends State<SyncPage> {
   Future<void> join() async {
     final t = context.tr;
     final success = t('Server list restored.', 'Список серверов восстановлен.');
+    var text = '';
+    var share = false;
     final key = await showDialog<String>(
       context: context,
       builder: (c) {
-        var text = '';
         return AlertDialog(
           scrollable: true,
           title: Text(t('Link this device', 'Подключить устройство')),
-          content: TextField(
-            obscureText: true,
-            autocorrect: false,
-            enableSuggestions: false,
-            enableIMEPersonalizedLearning: false,
-            onChanged: (s) => text = s,
-            decoration: InputDecoration(
-              labelText: t('Recovery key', 'Ключ восстановления'),
-            ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                obscureText: true,
+                autocorrect: false,
+                enableSuggestions: false,
+                enableIMEPersonalizedLearning: false,
+                onChanged: (s) => text = s,
+                decoration: InputDecoration(
+                  labelText: t('Recovery key', 'Ключ восстановления'),
+                ),
+              ),
+              StatefulBuilder(
+                builder: (c, update) => CheckboxListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(
+                    t(
+                      'Sync passwords and SSH keys',
+                      'Синхронизировать пароли и SSH-ключи',
+                    ),
+                  ),
+                  subtitle: share ? Text(warning) : null,
+                  value: share,
+                  onChanged: (v) => update(() => share = v == true),
+                ),
+              ),
+            ],
           ),
           actions: [
             TextButton(
@@ -122,12 +147,18 @@ class _SyncPageState extends State<SyncPage> {
         ))
       return;
     if (mounted)
-      await run(() => book.joinVault(key, replaceDetached: replace), success);
+      await run(
+        () => book.joinVault(key, replaceDetached: replace, share: share),
+        success,
+      );
   }
 
   @override
   Widget build(BuildContext context) {
     final t = context.tr;
+    final waiting = busy || book.autoBusy;
+    final blocked = book.remoteSecrets && !book.syncSecrets;
+    final conflict = book.syncConflict;
     Widget action(
       IconData icon,
       String name,
@@ -148,12 +179,12 @@ class _SyncPageState extends State<SyncPage> {
         padding: const EdgeInsets.only(top: 8),
         child: primary
             ? FilledButton.icon(
-                onPressed: busy ? null : start,
+                onPressed: waiting ? null : start,
                 icon: Icon(icon),
                 label: Text(name),
               )
             : OutlinedButton.icon(
-                onPressed: busy ? null : start,
+                onPressed: waiting ? null : start,
                 style: danger
                     ? OutlinedButton.styleFrom(
                         foregroundColor: context.colors.error,
@@ -178,7 +209,11 @@ class _SyncPageState extends State<SyncPage> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Icon(Icons.enhanced_encryption_outlined, size: 36),
+                    Icon(
+                      Icons.enhanced_encryption_outlined,
+                      size: 32,
+                      color: context.colors.primary,
+                    ),
                     const SizedBox(height: 12),
                     Text(
                       t('Encrypted sync', 'Зашифрованная синхронизация'),
@@ -187,16 +222,40 @@ class _SyncPageState extends State<SyncPage> {
                     const SizedBox(height: 8),
                     Text(
                       t(
-                        'Manually sync server names, addresses, ports, groups and usernames. Passwords, private keys and trusted host keys stay on each device.',
-                        'Вручную синхронизируйте имена, адреса, порты, группы и логины. Пароли, приватные ключи и отпечатки серверов остаются на каждом устройстве.',
+                        'Server profiles are encrypted before upload. Sharing logins is optional. Host fingerprints always stay on this device.',
+                        'Профили шифруются до отправки. Данные входа передаются по желанию. Отпечатки серверов всегда остаются на устройстве.',
                       ),
                     ),
                   ],
                 ),
               ),
               const SizedBox(height: 12),
-              if (busy) const LinearProgressIndicator(),
-              if (message != null)
+              if (waiting) const LinearProgressIndicator(),
+              if (book.syncError != null || blocked)
+                Panel(
+                  color: context.colors.errorContainer,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        context.error(
+                          book.syncError ??
+                              const LibraryError('secretsRequired'),
+                        ),
+                        style: TextStyle(
+                          color: context.colors.onErrorContainer,
+                        ),
+                      ),
+                      if (book.autoSync && !conflict && !blocked)
+                        TextButton.icon(
+                          icon: const Icon(Icons.refresh),
+                          label: Text(t('Retry', 'Повторить')),
+                          onPressed: waiting ? null : book.syncNow,
+                        ),
+                    ],
+                  ),
+                )
+              else if (message != null)
                 Semantics(
                   liveRegion: true,
                   child: Panel(
@@ -229,15 +288,15 @@ class _SyncPageState extends State<SyncPage> {
                         Icons.add,
                         t('Create vault', 'Создать хранилище'),
                         t(
-                          'Upload the encrypted list to VeyShell and show the recovery key? Save the key somewhere private.',
-                          'Отправить зашифрованный список на сервер VeyShell и показать ключ восстановления? Сохраните ключ в надёжном месте.',
+                          'Create an encrypted vault and enable automatic sync? Passwords and keys are excluded by default. Keep the recovery key private.',
+                          'Создать зашифрованное хранилище и включить автосинхронизацию? По умолчанию пароли и ключи остаются на устройстве. Сохраните ключ восстановления в надёжном месте.',
                         ),
                         () async => reveal(await book.createVault()),
                         t('Vault created.', 'Хранилище создано.'),
                         primary: true,
                       ),
                       OutlinedButton.icon(
-                        onPressed: busy || !book.canJoin ? null : join,
+                        onPressed: waiting || !book.canJoin ? null : join,
                         icon: const Icon(Icons.link),
                         label: Text(t('Link with key', 'Подключить по ключу')),
                       ),
@@ -268,27 +327,102 @@ class _SyncPageState extends State<SyncPage> {
                             ? t('Unsent changes', 'Есть локальные изменения')
                             : t('No unsent changes', 'Нет локальных изменений'),
                       ),
-                      action(
-                        Icons.cloud_upload_outlined,
-                        t('Upload list', 'Отправить список'),
-                        t(
-                          'Replace the online list with your encrypted local list? Other devices can download it afterward.',
-                          'Заменить список на сервере зашифрованной локальной копией? Другие устройства смогут её скачать.',
+                      const SizedBox(height: 8),
+                      SwitchListTile.adaptive(
+                        contentPadding: EdgeInsets.zero,
+                        value: book.autoSync,
+                        title: Text(t('Automatic sync', 'Автосинхронизация')),
+                        subtitle: Text(
+                          t(
+                            'On launch, on edits and every minute while active.',
+                            'При запуске, после правок и раз в минуту в активном окне.',
+                          ),
                         ),
-                        book.push,
-                        t('List uploaded.', 'Список отправлен.'),
-                        primary: book.dirty,
+                        onChanged: waiting
+                            ? null
+                            : (v) => run(() => book.setAuto(v), ''),
                       ),
+                      SwitchListTile.adaptive(
+                        contentPadding: EdgeInsets.zero,
+                        value: book.syncSecrets,
+                        title: Text(
+                          t('Passwords and SSH keys', 'Пароли и SSH-ключи'),
+                        ),
+                        subtitle: Text(
+                          book.syncSecrets
+                              ? t(
+                                  'Included in the encrypted vault.',
+                                  'Включены в зашифрованную копию.',
+                                )
+                              : t(
+                                  'Keep login details on this device.',
+                                  'Хранить данные входа только на устройстве.',
+                                ),
+                        ),
+                        onChanged: waiting
+                            ? null
+                            : (v) async {
+                                final ok = await confirm(
+                                  context,
+                                  v
+                                      ? t(
+                                          'Share logins?',
+                                          'Передавать данные входа?',
+                                        )
+                                      : t(
+                                          'Stop sharing logins?',
+                                          'Остановить передачу?',
+                                        ),
+                                  v
+                                      ? warning
+                                      : t(
+                                          'Existing encrypted login details remain online. Uploads to a vault containing logins will pause.',
+                                          'Сохранённые в облаке данные входа останутся там. Отправка новых данных в такое хранилище приостановится.',
+                                        ),
+                                  v
+                                      ? t('Enable', 'Включить')
+                                      : t('Disable', 'Выключить'),
+                                );
+                                if (ok && mounted)
+                                  await run(() => book.setSecrets(v), '');
+                              },
+                      ),
+                      const Divider(),
+                      if (!blocked)
+                        action(
+                          Icons.cloud_upload_outlined,
+                          conflict
+                              ? t(
+                                  'Keep this device’s copy',
+                                  'Оставить данные устройства',
+                                )
+                              : t('Upload list', 'Отправить список'),
+                          book.syncSecrets
+                              ? t(
+                                  'Replace all online profiles, passwords and keys with this device’s copy? Other devices may download the changes.',
+                                  'Заменить все профили, пароли и ключи в облаке этой локальной копией? Изменения могут получить другие устройства.',
+                                )
+                              : t(
+                                  'Replace the online list with your encrypted local list?',
+                                  'Заменить список на сервере зашифрованной локальной копией?',
+                                ),
+                          () => book.push(force: conflict),
+                          t('List uploaded.', 'Список отправлен.'),
+                          primary: book.dirty && !conflict,
+                          danger: conflict,
+                        ),
                       action(
                         Icons.cloud_download_outlined,
-                        t('Download list', 'Загрузить список'),
+                        conflict
+                            ? t('Keep online copy', 'Оставить данные из облака')
+                            : t('Download list', 'Загрузить список'),
                         t(
-                          'Replace this device’s server list with the online version? Unsent changes and credentials for removed entries may be lost.',
-                          'Заменить список на устройстве данными с сервера? Локальные изменения и пароли удалённых записей могут быть утрачены.',
+                          'Replace local profiles with the online copy? Unsent edits and logins for removed servers will be lost. Shared passwords and keys will replace local ones if login sync is on.',
+                          'Заменить локальные профили данными из облака? Несохранённые изменения и доступы удалённых серверов будут потеряны. При включённой передаче пароли и ключи тоже заменятся.',
                         ),
                         () => book.pull(discardLocal: true),
                         t('List downloaded.', 'Список загружен.'),
-                        danger: book.dirty,
+                        danger: book.dirty || conflict,
                       ),
                       action(
                         Icons.key,

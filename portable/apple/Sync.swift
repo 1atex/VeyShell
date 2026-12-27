@@ -1,18 +1,19 @@
 import SwiftUI
 import Foundation
 import UIKit
+import CoreImage
 
 @MainActor
 struct VeySync: View {
     @ObservedObject var model: VeyModel
 
     private enum Operation: String, Identifiable {
-        case create, push, pull, reveal, unlink, deleteVault
+        case create, push, pull, reveal, unlink, deleteVault, scan, enableSecrets, disableSecrets, enableAuto, overwrite
         var id: String { rawValue }
     }
 
     private enum KeySheet: String, Identifiable {
-        case enter, show
+        case enter, show, scan
         var id: String { rawValue }
     }
 
@@ -20,6 +21,7 @@ struct VeySync: View {
     @State private var sheet: KeySheet?
     @State private var key = ""
     @State private var copied = false
+    @State private var withSecrets = false
     @State private var replace = false
     @State private var joinRequested = false
     @State private var confirmReplace = false
@@ -31,18 +33,23 @@ struct VeySync: View {
 
     private func tr(_ en: String, _ ru: String) -> String { model.tr(en, ru) }
 
-    private func shade(_ dark: Int, _ light: Int) -> Color {
-        let rgb = model.dark ? dark : light
-        return Color(red: Double(rgb >> 16) / 255, green: Double((rgb >> 8) & 255) / 255,
-                     blue: Double(rgb & 255) / 255)
+    private var palette: VeyHomePalette { VeyHomePalette(dark: model.dark, id: model.palette) }
+    private var accent: Color { palette.accent }
+    private var muted: Color { .secondary }
+    private var ink: Color { .primary }
+    private var surface: Color { palette.base }
+    private var panel: Color { palette.surface }
+    private var warning: Color { model.dark ? Color(red: 1, green: 0.70, blue: 0.67) : Color(red: 0.62, green: 0.14, blue: 0.15) }
+    private var accepting: Bool { model.linked ? model.syncSecrets : withSecrets }
+    private var blocked: Bool { model.remoteSecrets && !model.syncSecrets }
+    private var access: String {
+        tr("Anyone with the recovery key can read your saved passwords, private keys and passphrases. Host fingerprints are verified separately on each device.",
+           "Любой, у кого есть ключ восстановления, получит доступ к сохранённым паролям, приватным ключам и паролям к ним. Отпечатки серверов проверяются отдельно на каждом устройстве.")
     }
-
-    private var ink: Color { shade(0xd9dfe6, 0x262e35) }
-    private var muted: Color { shade(0xb2bdca, 0x4b565f) }
-    private var accent: Color { shade(0x69e3c4, 0x007360) }
-    private var surface: Color { shade(0x0d1320, 0xf2f5fa) }
-    private var panel: Color { shade(0x192333, 0xffffff) }
-    private var warning: Color { shade(0xffb4ab, 0x9b2625) }
+    private var qrWarning: String {
+        tr("Anyone with a screenshot of this code can access your vault. The image disappears after 60 seconds. The key stays valid.",
+           "Любой, у кого есть снимок кода, получит доступ к хранилищу. Через 60 секунд исчезнет только изображение. Сам ключ останется действительным.")
+    }
     private var cancel: String { tr("Cancel", "Отмена") }
     private var recovery: String { tr("Recovery key", "Ключ восстановления") }
     private var localLoss: String {
@@ -53,13 +60,12 @@ struct VeySync: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                header
-                if model.busy {
+                if model.busy || model.autoBusy {
                     ProgressView().frame(maxWidth: .infinity)
                 } else if let status = status, model.error == nil {
                     Label(status, systemImage: "checkmark.circle.fill")
                         .font(.subheadline).padding(14).frame(maxWidth: .infinity, alignment: .leading)
-                        .background(shade(0x143934, 0xd7f7ed), in: RoundedRectangle(cornerRadius: 18))
+                        .background(accent.opacity(0.13), in: RoundedRectangle(cornerRadius: 18))
                 }
                 if model.linked {
                     linked
@@ -68,13 +74,21 @@ struct VeySync: View {
                 }
             }
             .frame(maxWidth: 580).padding(16).frame(maxWidth: .infinity)
-            .disabled(model.busy)
+            .disabled(model.busy || model.autoBusy)
             .alert(item: $pending) { operation in confirmation(operation) }
         }
         .foregroundColor(ink)
         .tint(accent)
         .sheet(item: $sheet, onDismiss: finishSheet) { mode in
-            keyPanel(mode)
+            if mode == .scan {
+                VeyScanner(model: model, join: { code in
+                    guard sheet == .scan, model.canJoin, model.hosts.isEmpty else { sheet = nil; return }
+                    key = code
+                    requestJoin()
+                }, close: { sheet = nil })
+            } else {
+                keyPanel(mode)
+            }
         }
         .alert(tr("Sync failed", "Ошибка синхронизации"), isPresented: Binding(
             get: { model.syncPage && model.error != nil && sheet == nil },
@@ -86,89 +100,151 @@ struct VeySync: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
             // Close a revealed key before the app switcher takes its snapshot.
-            if sheet == .show {
+            if sheet == .show || sheet == .enter {
                 key = ""
                 sheet = nil
             }
         }
+        .onChange(of: model.linked) { _ in withSecrets = false }
     }
 
-    private var header: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            HStack(spacing: 14) {
-                Image(systemName: "lock.icloud.fill")
-                    .font(.system(size: 28, weight: .medium))
-                    .foregroundColor(accent)
-                    .frame(width: 56, height: 56)
-                    .background(accent.opacity(0.13), in: Circle())
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(model.linked ? tr("Vault linked", "Хранилище подключено") : tr("Server vault", "Хранилище серверов"))
-                        .font(.headline).foregroundColor(ink)
-                    Text(tr("End-to-end encryption", "Сквозное шифрование"))
-                        .font(.subheadline).foregroundColor(accent)
+    private var privacyChoice: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Toggle(isOn: Binding(get: { accepting }, set: { enabled in
+                if enabled {
+                    pending = .enableSecrets
+                } else if model.linked {
+                    pending = .disableSecrets
+                } else {
+                    withSecrets = false
                 }
-            }
-            Divider()
-            Label {
-                Text(tr("Sync names, groups, addresses, ports and usernames on demand.",
-                        "Переносите имена, группы, адреса, порты и логины вручную."))
-            } icon: {
-                Image(systemName: "arrow.triangle.2.circlepath").foregroundColor(shade(0x75acff, 0x1d5fc5))
-            }
-            Label {
-                Text(tr("Passwords, private keys and server fingerprints stay on this device.",
-                        "Пароли, приватные ключи и отпечатки серверов остаются на устройстве."))
-            } icon: {
-                Image(systemName: "key.fill").foregroundColor(shade(0x75acff, 0x1d5fc5))
-            }
+            })) {
+                Label(tr("Passwords and keys", "Пароли и ключи"), systemImage: "key")
+                    .font(.body.weight(.medium))
+            }.tint(accent)
+            Text(accepting ? access :
+                tr("Sync server names, groups, addresses, ports and usernames. Keep credentials on this device.",
+                   "Передаются имена, группы, адреса, порты и логины. Данные для входа останутся на этом устройстве."))
+                .font(.footnote).foregroundColor(muted)
+                .fixedSize(horizontal: false, vertical: true)
         }
-        .font(.subheadline).foregroundColor(muted)
-        .padding(20).frame(maxWidth: .infinity, alignment: .leading)
-        .background(panel, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
     }
 
     private var unlinked: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(tr("Create a vault or link this device with your recovery key.",
-                    "Создайте хранилище или подключите устройство по ключу восстановления."))
-            action(.create, "plus", primary: true)
-            control(tr("Link with key", "Подключить по ключу"), "link") {
-                key = ""
-                replace = !model.hosts.isEmpty
-                sheet = .enter
+        VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 16) {
+                HStack(spacing: 14) {
+                    Image(systemName: "qrcode.viewfinder")
+                        .font(.system(size: 36, weight: .medium)).foregroundColor(accent)
+                        .frame(width: 64, height: 64)
+                        .background(accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 18))
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text(tr("Link this device", "Подключить устройство")).font(.title3.bold())
+                        Label(tr("End-to-end encryption", "Сквозное шифрование"), systemImage: "lock.fill")
+                            .font(.footnote).foregroundColor(accent)
+                    }
+                }
+                Text(linkHint).font(.subheadline).foregroundColor(muted)
+                if model.canJoin {
+                    if model.hosts.isEmpty { action(.scan, "qrcode.viewfinder", primary: true) }
+                    control(tr("Enter recovery key", "Ввести ключ восстановления"), "key",
+                            primary: !model.hosts.isEmpty) {
+                        key = ""
+                        replace = !model.hosts.isEmpty
+                        sheet = .enter
+                    }
+                }
             }
-            .disabled(!model.canJoin).opacity(model.canJoin ? 1 : 0.45)
-            if !model.canJoin {
-                Text(tr("Linking an existing vault requires an empty server list.",
-                        "Для подключения существующего хранилища нужен пустой список серверов."))
-                    .font(.footnote).foregroundColor(muted)
+            .padding(20).frame(maxWidth: .infinity, alignment: .leading)
+            .background(panel, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+            privacyChoice.padding(18).background(panel, in: RoundedRectangle(cornerRadius: 20))
+            VStack(alignment: .leading, spacing: 10) {
+                Text(tr("First device?", "Первое устройство?")).font(.headline)
+                Text(tr("Create an encrypted vault and save the recovery key to connect your other devices.",
+                        "Создайте зашифрованное хранилище и сохраните ключ для подключения других устройств."))
+                    .font(.subheadline).foregroundColor(muted)
+                action(.create, "plus", primary: !model.canJoin)
             }
+            .padding(18).background(panel, in: RoundedRectangle(cornerRadius: 20))
         }
-        .padding(18).background(panel, in: RoundedRectangle(cornerRadius: 24))
+    }
+
+    private var linkHint: String {
+        if !model.canJoin {
+            return tr("An existing vault can only be linked to an empty list. You can create a vault for this list instead.",
+                      "Для подключения к существующему хранилищу нужен пустой список. Можно создать новое хранилище для этого списка.")
+        }
+        if !model.hosts.isEmpty {
+            return tr("Use the previous vault’s recovery key to reconnect this list.",
+                      "Для повторного подключения списка введите ключ прежнего хранилища.")
+        }
+        return tr("Open Sync on another device and show its QR code. Scanning links your server list immediately.",
+                  "На другом устройстве откройте синхронизацию и покажите QR-код. После сканирования список серверов загрузится сразу.")
     }
 
     private var linked: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            if model.revision == 0 {
-                Text(tr("Creation unconfirmed. Retry upload or download the list.",
-                        "Создание не подтверждено. Повторите отправку или скачайте список."))
-                    .foregroundColor(warning)
-            } else {
-                Text(tr("Revision ", "Версия ") + String(model.revision)).font(.title3.bold())
+        VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 12) {
+                Label(tr("Vault linked", "Хранилище подключено"), systemImage: "lock.icloud.fill")
+                    .font(.headline).foregroundColor(accent)
+                if model.revision == 0 {
+                    Text(tr("Creation unconfirmed. Retry upload or download the list.",
+                            "Создание не подтверждено. Повторите отправку или скачайте список."))
+                        .foregroundColor(warning)
+                } else {
+                    Text(tr("Revision ", "Версия ") + String(model.revision) + " · " +
+                         (model.dirty ? tr("Unsent changes", "Изменения не отправлены")
+                                      : tr("No unsent changes", "Нет неотправленных изменений")))
+                        .font(.subheadline).foregroundColor(muted)
+                }
+                if model.syncConflict {
+                    Label(tr("Both copies changed. Choose which list to keep. Changes will not be merged.",
+                             "Обе копии изменились. Выберите, какой список сохранить. Объединения не будет."),
+                          systemImage: "exclamationmark.triangle")
+                        .font(.subheadline).foregroundColor(warning)
+                } else if let problem = model.syncError, !problem.isEmpty {
+                    Text(verbatim: problem).font(.subheadline).foregroundColor(warning)
+                    if model.autoSync {
+                        control(tr("Retry", "Повторить"), "arrow.clockwise") {
+                            status = nil
+                            model.call("syncNow")
+                        }
+                    }
+                }
+                if blocked {
+                    Text(tr("The online copy includes passwords or keys. Upload is disabled until you allow credential sync.",
+                            "В облаке есть пароли или ключи. Для отправки списка разрешите их синхронизацию."))
+                        .font(.footnote).foregroundColor(warning)
+                }
+                action(model.syncConflict ? .overwrite : .push, "icloud.and.arrow.up",
+                       primary: model.dirty && !model.syncConflict && !blocked)
+                    .disabled(blocked).opacity(blocked ? 0.45 : 1)
+                action(.pull, "icloud.and.arrow.down", primary: !model.dirty && !model.syncConflict)
             }
-            Text(model.dirty ? tr("Unsent changes", "Есть неотправленные изменения")
-                             : tr("No unsent changes", "Нет неотправленных изменений"))
-                .font(.subheadline).foregroundColor(muted)
-            action(.push, "icloud.and.arrow.up", primary: model.dirty)
-            action(.pull, "icloud.and.arrow.down", primary: !model.dirty)
-            Divider().padding(.vertical, 4)
-            action(.reveal, "key")
-            action(.unlink, "rectangle.portrait.and.arrow.right")
-            action(.deleteVault, "trash", danger: true)
-                .disabled(model.revision == 0).opacity(model.revision == 0 ? 0.45 : 1)
+            .padding(18).background(panel, in: RoundedRectangle(cornerRadius: 20))
+            VStack(alignment: .leading, spacing: 12) {
+                Toggle(isOn: Binding(get: { model.autoSync }, set: { enabled in
+                    if enabled { pending = .enableAuto } else { model.call("setAuto", ["enabled": false]) }
+                })) {
+                    Label(tr("Automatic sync", "Автосинхронизация"), systemImage: "arrow.triangle.2.circlepath")
+                        .font(.body.weight(.medium))
+                }.tint(accent)
+                Text(tr("Checks for changes while VeyShell is open. Pauses on conflicts.",
+                        "Проверяет изменения, пока VeyShell открыт. При конфликте ставится на паузу."))
+                    .font(.footnote).foregroundColor(muted)
+                Divider()
+                privacyChoice
+            }
+            .padding(18).background(panel, in: RoundedRectangle(cornerRadius: 20))
+            VStack(spacing: 12) {
+                action(.reveal, "qrcode")
+                action(.unlink, "rectangle.portrait.and.arrow.right")
+                action(.deleteVault, "trash", danger: true)
+                    .disabled(model.revision == 0).opacity(model.revision == 0 ? 0.45 : 1)
+            }
+            .padding(18).background(panel, in: RoundedRectangle(cornerRadius: 20))
         }
-        .padding(18).background(panel, in: RoundedRectangle(cornerRadius: 24))
     }
 
     private func control(_ title: String, _ icon: String, primary: Bool = false,
@@ -177,10 +253,10 @@ struct VeySync: View {
             Label(title, systemImage: icon)
                 .font(.subheadline.weight(.semibold))
                 .multilineTextAlignment(.center)
-                .foregroundColor(primary ? shade(0x062b26, 0xffffff) : (danger ? warning : accent))
+                .foregroundColor(primary ? palette.onAccent : (danger ? warning : accent))
                 .padding(.horizontal, 12).padding(.vertical, 8)
                 .frame(maxWidth: .infinity, minHeight: 46)
-                .background(primary ? accent : shade(0x223147, 0xf2f5fa), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .background(primary ? accent : accent.opacity(0.11), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                 .contentShape(Rectangle())
         }.buttonStyle(.plain)
     }
@@ -192,29 +268,50 @@ struct VeySync: View {
 
     private func title(_ op: Operation) -> String {
         switch op {
+        case .scan: return tr("Scan QR code", "Сканировать QR-код")
+        case .enableSecrets: return tr("Allow credential sync", "Синхронизировать пароли и ключи")
+        case .disableSecrets: return tr("Stop credential sync", "Отключить передачу паролей и ключей")
+        case .enableAuto: return tr("Enable automatic sync", "Включить автосинхронизацию")
         case .create: return tr("Create vault", "Создать хранилище")
         case .push: return tr("Upload list", "Отправить список")
-        case .pull: return tr("Download list", "Скачать список")
-        case .reveal: return tr("Show recovery key", "Показать ключ")
+        case .overwrite: return tr("Keep this device’s copy", "Оставить данные устройства")
+        case .pull:
+            return model.syncConflict ? tr("Keep online copy", "Оставить данные сервера") :
+                tr("Download list", "Скачать список")
+        case .reveal: return tr("Show QR code and key", "Показать QR-код и ключ")
         case .unlink: return tr("Unlink device", "Отключить устройство")
         case .deleteVault: return tr("Delete online copy", "Удалить копию с сервера")
         }
     }
 
     private func confirmation(_ op: Operation) -> Alert {
+        let scope = accepting ? "\n\n" + access : tr("\n\nOnly server profiles will sync.", "\n\nПередаются только профили серверов.")
+        let credentials = accepting ? tr("\n\nThis can replace passwords and private keys in the destination copy.",
+                                        "\n\nСохранённые пароли и приватные ключи в целевой копии могут быть заменены.") : ""
         let message: String
         switch op {
+        case .scan:
+            message = tr("Scan only your own VeyShell code. The list will download immediately and automatic sync will turn on.",
+                         "Сканируйте только свой код VeyShell. Список загрузится сразу, и включится автосинхронизация.") + scope
+        case .enableSecrets:
+            message = access + tr("\n\nSaved credentials can be replaced during sync.",
+                                  "\n\nПри синхронизации сохранённые данные входа могут быть заменены.")
+        case .disableSecrets:
+            message = tr("This stops transferring credentials on this device. Existing online credentials are not deleted.",
+                         "Передача данных входа остановится на этом устройстве. Уже переданные пароли и ключи останутся на сервере.")
+        case .enableAuto:
+            message = tr("While the app is open, it can upload unsent changes and apply online changes automatically. If both copies change, you choose which one to keep.",
+                         "Пока приложение открыто, оно может отправлять местные изменения и применять изменения с сервера. При конфликте вы выберете, какую копию оставить.") + scope
         case .create:
-            message = tr("Upload your encrypted list to VeyShell and show the recovery key? Save it somewhere private.",
-                         "Отправить зашифрованный список на сервер VeyShell и показать ключ восстановления? Сохраните его в надёжном месте.")
-        case .push:
-            message = tr("Replace the online list with the encrypted list on this device? Other linked devices can download it.",
-                         "Заменить список на сервере зашифрованной копией с этого устройства? Другие подключённые устройства смогут её скачать.")
+            message = tr("Upload the encrypted list, turn on automatic sync and show the recovery key?",
+                         "Отправить зашифрованный список, включить автосинхронизацию и показать ключ восстановления?") + scope + "\n\n" + qrWarning
+        case .push, .overwrite:
+            message = tr("Replace the online list with the encrypted list on this device? Changes made elsewhere will be lost.",
+                         "Заменить список на сервере копией с устройства? Изменения с других устройств будут потеряны.") + credentials
         case .pull:
             message = tr("Replace the list on this device with the online copy? ",
-                         "Заменить список на устройстве данными с сервера? ") + localLoss
-        case .reveal:
-            message = tr("Make sure no one else can see your screen.", "Убедитесь, что никто не видит ваш экран.")
+                         "Заменить список на устройстве данными с сервера? ") + localLoss + credentials
+        case .reveal: message = qrWarning
         case .unlink:
             message = tr("Your local list will stay, but the sync key will be removed. Save the key before unlinking so you can reconnect.",
                          "Локальный список сохранится, ключ будет удалён с устройства. Сохраните ключ заранее для повторного подключения.")
@@ -223,11 +320,11 @@ struct VeySync: View {
                          "Навсегда удалить хранилище с сервера для всех устройств? Локальные профили останутся на этом устройстве.")
         }
         let label = Text(title(op))
-        let dangerous = op != .create && op != .reveal
         let button: Alert.Button
-        if dangerous {
+        switch op {
+        case .push, .overwrite, .pull, .unlink, .deleteVault:
             button = .destructive(label) { run(op) }
-        } else {
+        default:
             button = .default(label) { run(op) }
         }
         return Alert(title: label, message: Text(message), primaryButton: button, secondaryButton: .cancel(Text(cancel)))
@@ -235,19 +332,45 @@ struct VeySync: View {
 
     private func run(_ op: Operation) {
         status = nil
-        let args: [String: Any] = op == .pull ? ["discardLocal": true] : [:]
-        model.call(op.rawValue, args) { result in
+        var method = op.rawValue
+        var args: [String: Any] = [:]
+        switch op {
+        case .scan:
+            guard model.canJoin, model.hosts.isEmpty else { return }
+            key = ""
+            replace = false
+            sheet = .scan
+            return
+        case .enableSecrets, .disableSecrets:
+            let enabled = op == .enableSecrets
+            if !model.linked { withSecrets = enabled; return }
+            model.call("setSecrets", ["enabled": enabled])
+            return
+        case .enableAuto:
+            model.call("setAuto", ["enabled": true])
+            return
+        case .overwrite:
+            guard model.syncConflict, !blocked else { return }
+            method = "push"
+            args["force"] = true
+        case .pull: args["discardLocal"] = true
+        case .create: args["enabled"] = withSecrets
+        default: break
+        }
+        model.call(method, args) { result in
             switch op {
             case .create, .reveal:
                 if op == .create { status = tr("Vault created.", "Хранилище создано.") }
-                guard UIApplication.shared.applicationState == .active, let code = result as? String else { return }
+                guard UIApplication.shared.applicationState == .active, model.syncPage,
+                      let code = result as? String else { return }
                 key = code
                 copied = false
                 sheet = .show
-            case .push: status = tr("List uploaded.", "Список отправлен.")
+            case .push, .overwrite: status = tr("List uploaded.", "Список отправлен.")
             case .pull: status = tr("List downloaded.", "Список загружен.")
             case .unlink: status = tr("Device unlinked.", "Устройство отключено.")
             case .deleteVault: status = tr("Online copy deleted.", "Копия удалена.")
+            default: break
             }
         }
     }
@@ -258,6 +381,9 @@ struct VeySync: View {
                 Image(systemName: "key.fill").font(.title).foregroundColor(accent)
                 Text(recovery).font(.title2.bold())
                 if mode == .show {
+                    VeyCodeImage(key: key)
+                        .accessibilityLabel(tr("Private VeyShell QR code", "Личный QR-код VeyShell"))
+                    Text(qrWarning).font(.footnote.weight(.medium)).foregroundColor(warning)
                     Text(tr("Save this key in a password manager. Anyone with the key can read, change or delete your online copy. Never share it.",
                             "Сохраните ключ в менеджере паролей. Любой, у кого есть ключ, может прочесть, изменить или удалить данные на сервере. Никому его не передавайте."))
                     Text(verbatim: key).font(.system(.body, design: .monospaced))
@@ -282,14 +408,22 @@ struct VeySync: View {
         }
         .foregroundColor(ink).tint(accent)
         .background(surface.ignoresSafeArea())
+        .task {
+            guard mode == .show else { return }
+            try? await Task.sleep(nanoseconds: 60_000_000_000)
+            if !Task.isCancelled && sheet == .show { key = ""; sheet = nil }
+        }
     }
 
     private var entry: some View {
         let valid = key.trimmingCharacters(in: .whitespacesAndNewlines)
             .range(of: #"^vs1\.[a-zA-Z0-9_-]{43}$"#, options: .regularExpression) != nil
         return VStack(alignment: .leading, spacing: 16) {
-            Text(tr("Enter the key from your other device to download its encrypted server list.",
-                    "Введите ключ с другого устройства, чтобы скачать зашифрованный список серверов."))
+            Text(tr("Enter the key from your other device to download its server list and turn on automatic sync.",
+                    "Введите ключ с другого устройства, чтобы скачать список серверов и включить автосинхронизацию."))
+            if withSecrets {
+                Text(access).font(.footnote).foregroundColor(warning)
+            }
             SecureField("vs1.…", text: $key)
                 .textInputAutocapitalization(.never).disableAutocorrection(true)
                 .keyboardType(.asciiCapable).privacySensitive().accessibilityLabel(Text(recovery))
@@ -314,10 +448,34 @@ struct VeySync: View {
 
     private func finishSheet() {
         defer { key = ""; joinRequested = false; confirmReplace = false }
-        guard joinRequested else { return }
+        guard joinRequested, model.canJoin, !key.isEmpty, UIApplication.shared.applicationState == .active else { return }
         status = nil
-        model.call("join", ["key": key.trimmingCharacters(in: .whitespacesAndNewlines), "replaceDetached": replace]) { _ in
-            status = tr("Server list restored.", "Список серверов восстановлен.")
+        model.call("join", ["key": key.trimmingCharacters(in: .whitespacesAndNewlines),
+                            "replaceDetached": replace, "enabled": withSecrets]) { _ in
+            model.justLinked = true
+            model.syncPage = false
+        }
+    }
+}
+
+private struct VeyCodeImage: View {
+    let key: String
+    private var code: CGImage? {
+        guard !key.isEmpty, let filter = CIFilter(name: "CIQRCodeGenerator") else { return nil }
+        filter.setValue(Data(("veyshell:link:" + key).utf8), forKey: "inputMessage")
+        filter.setValue("M", forKey: "inputCorrectionLevel")
+        guard let output = filter.outputImage else { return nil }
+        let context = CIContext(options: [.cacheIntermediates: false])
+        return context.createCGImage(output, from: output.extent)
+    }
+
+    var body: some View {
+        if let code {
+            Image(decorative: code, scale: 1)
+                .interpolation(.none).resizable().aspectRatio(contentMode: .fit)
+                .padding(24).background(Color.white, in: RoundedRectangle(cornerRadius: 16))
+                .frame(maxWidth: 268).frame(maxWidth: .infinity)
+                .accessibilityElement(children: .ignore).privacySensitive()
         }
     }
 }

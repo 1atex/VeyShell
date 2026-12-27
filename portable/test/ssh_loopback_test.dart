@@ -5,6 +5,8 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:veyshell/models.dart';
 import 'package:veyshell/ssh.dart';
+import 'package:veyshell/library.dart';
+import 'vault_test.dart' show Memory, Remote;
 
 void main() {
   final env = Platform.environment;
@@ -51,12 +53,22 @@ void main() {
       );
       final session = SshSession();
       addTearDown(session.close);
+      final remoteVault = Remote();
+      final sourceBook = HostLibrary(local:Memory(),transport:remoteVault);
+      final dest = HostLibrary(local:Memory(),transport:remoteVault);
+      await sourceBook.load();
+      await dest.load();
+      await sourceBook.save(host(null), password);
+      await sourceBook.pin('fixture',pin);
+      await dest.joinVault(await sourceBook.createVault(share:true),share:true);
+      expect(dest.hosts.single.fingerprint,isNull);
       var prompts = 0;
       await session.connect(
-        host(null),
-        password,
+        dest.hosts.single,
+        await dest.credentials('fixture'),
         confirmHostKey: (key) async {
           prompts++;
+          await dest.pin('fixture',key);
           return key == pin;
         },
       );
@@ -118,12 +130,18 @@ void main() {
       await session.done;
       final keyed = SshSession();
       addTearDown(keyed.close);
-      await keyed.connect(
+      await sourceBook.save(
         host(pin),
         Credentials(
           privateKey: env['VEY_FIXTURE_PRIVATE']!,
           passphrase: env['VEY_FIXTURE_PHRASE']!,
         ),
+      );
+      await sourceBook.push();
+      await dest.pull(discardLocal:true);
+      await keyed.connect(
+        dest.hosts.single,
+        await dest.credentials('fixture'),
         confirmHostKey: unexpected,
       );
       expect(keyed.connected, isTrue);

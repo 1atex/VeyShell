@@ -17,8 +17,20 @@ extension Labels on BuildContext {
         'Хранилище или профиль не найден.',
       ),
       'conflict' => tr(
-        'The remote copy changed. Check both versions before replacing your local copy.',
-        'Данные на сервере изменились. Сверьте обе версии перед заменой локальной копии.',
+        'Sync paused to protect your edits or saved logins. Choose which copy to keep.',
+        'Синхронизация остановлена, чтобы сохранить правки или данные входа. Выберите нужную версию.',
+      ),
+      'secretFormat' => tr(
+        'Sync requires OpenSSH keys up to 64 KiB and passwords up to 2,560 bytes.',
+        'Для синхронизации нужны ключи OpenSSH до 64 КиБ и пароли до 2560 байт.',
+      ),
+      'secretAlias' => tr(
+        'Profiles for the same SSH account have different login details.',
+        'У профилей одного аккаунта SSH различаются данные входа.',
+      ),
+      'secretsRequired' => tr(
+        'The vault contains logins. Enable login sync to upload changes.',
+        'В хранилище есть данные входа. Для отправки изменений включите их синхронизацию.',
       ),
       'rateLimit' => tr(
         'Vault creation limit reached. Retry the upload in an hour.',
@@ -104,24 +116,55 @@ Future<bool> confirm(
       false;
 }
 
-ThemeData veyTheme(bool dark) {
+ThemeData veyTheme(bool dark, [String palette = 'mint']) {
   Color shade(int a, int b) => Color(0xff000000 | (dark ? a : b));
+  final (base, card, accent, secondary, onAccent) = switch (palette) {
+    'ocean' => (
+      shade(0x091525, 0xf0f6ff),
+      shade(0x112940, 0xffffff),
+      shade(0x79beff, 0x135daf),
+      shade(0x54dccb, 0x006f72),
+      shade(0x061f3b, 0xffffff),
+    ),
+    'violet' => (
+      shade(0x171325, 0xf7f3ff),
+      shade(0x28203d, 0xffffff),
+      shade(0xc4a2ff, 0x6741ab),
+      shade(0xf39ed4, 0x993768),
+      shade(0x241039, 0xffffff),
+    ),
+    'amber' => (
+      shade(0x1c1611, 0xfff7ee),
+      shade(0x30251d, 0xffffff),
+      shade(0xffbd63, 0x985000),
+      shade(0xff8f85, 0xab3434),
+      shade(0x341d04, 0xffffff),
+    ),
+    _ => (
+      shade(0x0d1320, 0xf2f5fa),
+      shade(0x192333, 0xffffff),
+      shade(0x69e3c4, 0x007360),
+      shade(0x75acff, 0x1d5fc5),
+      shade(0x062b26, 0xffffff),
+    ),
+  };
   final ink = shade(0xd9dfe6, 0x262e35);
   final scheme =
       ColorScheme.fromSeed(
-        seedColor: const Color(0xffadc5dc),
+        seedColor: accent,
         brightness: dark ? Brightness.dark : Brightness.light,
       ).copyWith(
-        primary: shade(0xadc5dc, 0x355470),
-        onPrimary: shade(0x192e43, 0xfaf9f5),
-        primaryContainer: shade(0x324559, 0xd2e0eb),
+        primary: accent,
+        onPrimary: onAccent,
+        secondary: secondary,
+        primaryContainer: Color.lerp(card, accent, dark ? .19 : .13),
         onPrimaryContainer: ink,
-        secondaryContainer: shade(0x29342d, 0xe6ecdf),
+        secondaryContainer: Color.lerp(card, secondary, .12),
         onSecondaryContainer: ink,
-        surface: shade(0x171b20, 0xf1f0eb),
-        surfaceContainerLow: shade(0x1c2127, 0xe9e9e5),
-        surfaceContainer: shade(0x232930, 0xfaf9f5),
-        surfaceContainerHigh: shade(0x2b333d, 0xe3e5e5),
+        surface: base,
+        surfaceContainerLow: Color.lerp(base, card, .52),
+        surfaceContainer: card,
+        surfaceContainerHigh: Color.lerp(card, ink, .07),
         onSurface: ink,
         onSurfaceVariant: shade(0xb2bdca, 0x4b565f),
       );
