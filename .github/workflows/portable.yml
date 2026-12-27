@@ -67,6 +67,8 @@ jobs:
           bundle=build/linux/x64/release/bundle
           test -x "$bundle/veyshell"
           if ldd "$bundle/veyshell" | grep 'not found'; then exit 1; fi
+          # The system unwinder must precede Flutter for libsecret failures.
+          readelf -d "$bundle/veyshell" | awk '/NEEDED.*libgcc_s.so/ {sys=NR} /NEEDED.*libflutter_linux_gtk.so/ {engine=NR} END {exit !(sys && engine && sys<engine)}'
           tar czf dist/VeyShell-linux-x64.tar.gz -C "$bundle" .
           bash tool/linux-package.sh
           set +e

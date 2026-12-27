@@ -15,7 +15,7 @@ Package: veyshell-preview
 Version: $version~preview.${GITHUB_RUN_NUMBER:-1}
 Architecture: amd64
 Maintainer: VeyShell <1atex@users.noreply.github.com>
-Depends: libc6 (>= 2.35), libstdc++6, libgtk-3-0, libsecret-1-0, libjsoncpp25, libglib2.0-0, xdg-desktop-portal
+Depends: libc6 (>= 2.35), libgcc-s1, libstdc++6, libgtk-3-0, libsecret-1-0, libjsoncpp25, libglib2.0-0, xdg-desktop-portal
 Recommends: gnome-keyring | org.freedesktop.secrets, xdg-desktop-portal-gtk
 Homepage: https://github.com/1atex/VeyShell
 Description: VeyShell desktop SSH and SFTP client preview

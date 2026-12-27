@@ -174,6 +174,11 @@ install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/runner/veyshell.png"
   DESTINATION "${INSTALL_BUNDLE_DATA_DIR}" COMPONENT Runtime)
 """)
     icon(base / "runner" / "veyshell.png", 256)
+    # Flutter's bundled unwinder can intercept libsecret plugin exceptions
+    # before the C++ catch handler. Load the system unwinder first.
+    link = 'target_link_libraries(${BINARY_NAME} PRIVATE flutter)'
+    replace(base / "runner" / "CMakeLists.txt", link,
+            'target_link_libraries(${BINARY_NAME} PRIVATE "-Wl,--no-as-needed" gcc_s "-Wl,--as-needed")\n' + link)
     runner = base / "runner" / "my_application.cc"
     replace(runner, 'gtk_window_set_title(window, "veyshell");', """
   gtk_window_set_title(window, "VeyShell");

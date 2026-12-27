@@ -6,6 +6,7 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 
 import 'library.dart';
 import 'models.dart';
+import 'picker.dart';
 import 'ssh.dart';
 import 'ui/editor.dart';
 import 'ui/servers.dart';
@@ -13,8 +14,14 @@ import 'ui/style.dart';
 import 'ui/sync.dart';
 import 'ui/workspace.dart';
 
-void main() {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // Recover from a previous interruption while selecting a key or file.
+  try {
+    await cleanPickerCache().timeout(const Duration(seconds: 3));
+  } catch (_) {
+    // The per-operation cleanup runs again at the end of each selection.
+  }
   runApp(VeyShell(library: HostLibrary()));
 }
 

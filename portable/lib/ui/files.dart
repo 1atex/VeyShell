@@ -3,6 +3,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
 import '../ssh.dart';
+import '../picker.dart';
 import 'style.dart';
 
 class FilesPane extends StatefulWidget {
@@ -99,7 +100,7 @@ class _FilesPaneState extends State<FilesPane> {
     await open(directory);
   }
 
-  Future<void> upload() async {
+  Future<void> upload() => usingPicker(() async {
     final picked = await FilePicker.pickFiles();
     if (picked.isEmpty || !mounted) return;
     final source = picked.single;
@@ -128,7 +129,7 @@ class _FilesPaneState extends State<FilesPane> {
     }
     await open(directory);
     if (mounted) context.notify(context.tr('Uploaded', 'Файл отправлен'));
-  }
+  });
 
   Future<void> download(RemoteEntry entry) async {
     setState(() => transfer = entry.name);

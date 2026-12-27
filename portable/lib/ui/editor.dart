@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 
 import '../library.dart';
 import '../models.dart';
+import '../picker.dart';
 import 'style.dart';
 
 String address(Host h) => h.host.contains(':')
@@ -241,19 +242,24 @@ class _LoginPromptState extends State<LoginPrompt> {
       if (fromClipboard) {
         pem = (await Clipboard.getData(Clipboard.kTextPlain))?.text ?? '';
       } else {
-        final files = await FilePicker.pickFiles();
-        if (files.isEmpty) return;
-        final data = BytesBuilder(copy: false);
-        await for (final chunk in files.single.readAsByteStream()) {
-          if (data.length + chunk.length > limit) throw const FormatException();
-          data.add(chunk);
-        }
-        final bytes = data.takeBytes();
-        try {
-          pem = utf8.decode(bytes);
-        } finally {
-          bytes.fillRange(0, bytes.length, 0);
-        }
+        final selected = await usingPicker<String?>(() async {
+          final files = await FilePicker.pickFiles();
+          if (files.isEmpty) return null;
+          final data = BytesBuilder(copy: false);
+          await for (final chunk in files.single.readAsByteStream()) {
+            if (data.length + chunk.length > limit)
+              throw const FormatException();
+            data.add(chunk);
+          }
+          final bytes = data.takeBytes();
+          try {
+            return utf8.decode(bytes);
+          } finally {
+            bytes.fillRange(0, bytes.length, 0);
+          }
+        });
+        if (selected == null) return;
+        pem = selected;
       }
       if (pem.length > limit ||
           !pem.trimLeft().startsWith('-----BEGIN ') ||
