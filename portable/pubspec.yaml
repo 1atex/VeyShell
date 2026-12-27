@@ -1,0 +1,22 @@
+name: veyshell
+description: VeyShell SSH and SFTP client
+publish_to: none
+version: 0.1.0+1
+environment:
+  sdk: ">=3.10.0 <4.0.0"
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_localizations:
+    sdk: flutter
+  cryptography: 2.9.0
+  dartssh2: 4.5.1
+  file_picker: 13.6.3
+  flutter_secure_storage: 11.2.0
+  path_provider: ^2.1.5
+  xterm: 4.0.0
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+flutter:
+  uses-material-design: true

@@ -1,0 +1,15 @@
+.dart_tool/
+.flutter-plugins*
+build/
+.packages
+linux/flutter/ephemeral/
+linux/flutter/generated*
+android/
+ios/
+linux/
+*.jks
+*.keystore
+*.mobileprovision
+*.ipa
+*.apk
+*.app/
