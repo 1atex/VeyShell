@@ -25,6 +25,7 @@ use windows::{
 use zeroize::Zeroizing;
 
 pub struct Workspace {
+    pub(crate) vault_sync: crate::desk::sync::Runtime,
     pub(crate) update_check: Option<std::sync::mpsc::Receiver<crate::update::Check>>,
     pub(crate) alerts: crate::desk::journal::Center,
     pub(crate) migration: Option<crate::desk::migration::Wizard>,
@@ -75,6 +76,7 @@ impl Workspace {
         }
         desk.load_preferences(&PathBuf::from(&data).join("Veyra"));
         let mut app = Self {
+            vault_sync: Default::default(),
             update_check: None,
             alerts: Default::default(),
             migration: None,

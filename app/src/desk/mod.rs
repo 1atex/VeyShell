@@ -39,7 +39,7 @@ mod rename;
 pub(crate) mod roles;
 mod settings;
 mod shell;
-mod sync;
+pub(crate) mod sync;
 pub(crate) mod tab_strip;
 mod terminal;
 pub(crate) mod transcript;
@@ -293,7 +293,7 @@ static SECTIONS: veyra_i18n::Pair<[(Page, &str, &str); 5]> = veyra_i18n::pair!([
     (Logs, "article", "Логи"),
 ]);
 pub struct Desk {
-    linked_vault: Option<(String, u64)>,
+    vault: sync::View,
     startup_updates: bool,
     first_launch: bool,
     ssh_route: Option<Box<access_route::Editor>>,
@@ -361,7 +361,7 @@ impl Desk {
     pub fn new() -> Self {
         Self {
             page: Servers,
-            linked_vault: None,
+            vault: Default::default(),
             startup_updates: maintenance::startup_enabled(),
             first_launch: false,
             badges: Default::default(),

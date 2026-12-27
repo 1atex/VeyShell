@@ -14,11 +14,34 @@ use windows::{
     Win32::Networking::WinHttp::*,
     core::{HRESULT, HSTRING, w},
 };
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 const DOMAIN: &str = "VeyShell sync v1";
 const MAX_BLOB: usize = 1 << 20;
 const MAX_REV: u64 = 9_999_999_999_999_999; // 16 decimal digits on portable clients
+
+#[derive(Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Credentials {
+    pub password: String,
+    pub private_key: String,
+    pub passphrase: String,
+}
+
+impl Drop for Credentials {
+    fn drop(&mut self) {
+        self.password.zeroize();
+        self.private_key.zeroize();
+        self.passphrase.zeroize();
+    }
+}
+impl ZeroizeOnDrop for Credentials {}
+
+// Missing credentials means v1. A JSON null must never stand in for either
+// the absent field or a complete, explicitly requested v2 credentials object.
+fn present<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Option<Credentials>, D::Error> {
+    Credentials::deserialize(input).map(Some)
+}
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -29,6 +52,12 @@ pub struct Profile {
     pub user: String,
     pub port: u16,
     pub group: String,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
+    pub credentials: Option<Credentials>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -65,6 +94,20 @@ pub(crate) fn validate(hosts: &[Profile]) -> Result<(), String> {
     let mut ids = HashSet::new();
     let mut names = HashSet::new();
     for p in hosts {
+        if let Some(c) = &p.credentials {
+            if c.password.len() > 2560 || c.passphrase.len() > 2560 || c.private_key.len() > 65536 {
+                return Err(too_large());
+            }
+            if c.password.contains('\0')
+                || c.passphrase.contains('\0')
+                || (c.private_key.is_empty() && !c.passphrase.is_empty())
+            {
+                return Err(invalid());
+            }
+            if !c.private_key.is_empty() {
+                crate::auth::sync_secrets::parse_key(c)?;
+            }
+        }
         if !(1..=64).contains(&p.id.len())
             || !p
                 .id
@@ -152,19 +195,33 @@ impl Keys {
         format!("{DOMAIN}|{}|{revision}", self.id)
     }
 
-    fn seal(&self, hosts: &[Profile], revision: u64, nonce: [u8; 24]) -> Result<Vec<u8>, String> {
-        validate(hosts)?;
-        let plain =
-            Zeroizing::new(serde_json::to_vec(&Book { schema: 1, hosts }).map_err(|_| invalid())?);
-        if plain.len() + 40 > MAX_BLOB {
-            return Err(too_large());
+    fn seal(
+        &self,
+        hosts: &[Profile],
+        revision: u64,
+        nonce: [u8; 24],
+        include_secrets: bool,
+    ) -> Result<Vec<u8>, String> {
+        if hosts
+            .iter()
+            .any(|p| p.credentials.is_some() != include_secrets)
+        {
+            return Err(invalid());
         }
+        validate(hosts)?;
+        // Never reallocate the serialized secret-bearing buffer. A fixed-size
+        // writer also stops oversized books before they can exhaust memory.
+        let mut plain = Zeroizing::new(vec![0u8; MAX_BLOB - 40]);
+        let mut writer = std::io::Cursor::new(&mut plain[..]);
+        let schema = if include_secrets { 2 } else { 1 };
+        serde_json::to_writer(&mut writer, &Book { schema, hosts }).map_err(|_| too_large())?;
+        let len = writer.position() as usize;
         let ciphertext = self
             .cipher
             .encrypt(
                 &XNonce::from(nonce),
                 Payload {
-                    msg: &plain,
+                    msg: &plain[..len],
                     aad: self.aad(revision).as_bytes(),
                 },
             )
@@ -172,7 +229,7 @@ impl Keys {
         Ok([nonce.as_slice(), &ciphertext].concat())
     }
 
-    fn open(&self, blob: &[u8], revision: u64) -> Result<Vec<Profile>, String> {
+    fn open(&self, blob: &[u8], revision: u64) -> Result<(Vec<Profile>, bool), String> {
         if !(40..=MAX_BLOB).contains(&blob.len()) || !(1..=MAX_REV).contains(&revision) {
             return Err(invalid());
         }
@@ -189,11 +246,17 @@ impl Keys {
                 .map_err(|_| invalid())?,
         );
         let book: Book<Vec<Profile>> = serde_json::from_slice(&plain).map_err(|_| invalid())?;
-        if book.schema != 1 {
+        let secrets = book.schema == 2;
+        if !matches!(book.schema, 1 | 2)
+            || book
+                .hosts
+                .iter()
+                .any(|p| p.credentials.is_some() != secrets)
+        {
             return Err(invalid());
         }
         validate(&book.hosts)?;
-        Ok(book.hosts)
+        Ok((book.hosts, secrets))
     }
 }
 
@@ -201,20 +264,26 @@ pub fn vault_id(key: &str) -> Result<String, String> {
     Ok(Keys::derive(key)?.id)
 }
 
-pub fn get(key: &str) -> Result<(u64, Vec<Profile>), String> {
+pub fn get(key: &str) -> Result<(u64, Vec<Profile>, bool), String> {
     let keys = Keys::derive(key)?;
     let (version, blob) = exchange(&keys, Request::Get)?;
-    Ok((version, keys.open(&blob, version)?))
+    let (hosts, secrets) = keys.open(&blob, version)?;
+    Ok((version, hosts, secrets))
 }
 
-pub fn put(key: &str, expected: u64, hosts: &[Profile]) -> Result<u64, String> {
+pub fn put(
+    key: &str,
+    expected: u64,
+    hosts: &[Profile],
+    include_secrets: bool,
+) -> Result<u64, String> {
     if expected >= MAX_REV {
         return Err(conflict());
     }
     let keys = Keys::derive(key)?;
     let mut nonce = [0u8; 24];
     getrandom::fill(&mut nonce).map_err(|_| invalid())?;
-    let body = keys.seal(hosts, expected + 1, nonce)?;
+    let body = keys.seal(hosts, expected + 1, nonce, include_secrets)?;
     let (version, _) = exchange(&keys, Request::Put(expected, &body))?;
     Ok(version)
 }
@@ -443,6 +512,7 @@ mod tests {
             user: "demo".into(),
             port: 22,
             group: "Lab".into(),
+            credentials: None,
         }
     }
 
@@ -451,14 +521,18 @@ mod tests {
     fn disposable_vault_round_trip() {
         let key = new_key();
         let demo = [profile()];
-        let rev = put(&key, 0, &demo).unwrap();
+        let rev = put(&key, 0, &demo, false).unwrap();
         let result = std::panic::catch_unwind(|| -> Result<(), String> {
-            let (n, cloud) = get(&key)?;
+            let (n, cloud, false) = get(&key)? else {
+                return Err(invalid());
+            };
             assert!(rev == 1 && n == rev && cloud == demo);
-            let next = put(&key, rev, &[])?;
+            let next = put(&key, rev, &[], true)?;
             assert_eq!(next, 2);
-            assert_eq!(put(&key, rev, &demo).unwrap_err(), conflict());
-            let (n, cloud) = get(&key)?;
+            assert_eq!(put(&key, rev, &demo, false).unwrap_err(), conflict());
+            let (n, cloud, true) = get(&key)? else {
+                return Err(invalid());
+            };
             assert!(n == next && cloud.is_empty());
             Ok(())
         });
@@ -478,9 +552,10 @@ mod tests {
         assert!(k.token.as_str() == "7FEh8F2TKi_x2f708KLKPfwMQ9eew_eZ6705OG0RKCg");
         let mut data = B64::decode_vec("AAECAwQFBgcICQoLDA0ODxAREhMUFRYX6RHxty6GP6RSr6UZQuyiaBV9vQwowTUwf_ZdlQ8WLIO1c_Z_hWKtB5eO2I3U5mI3xJafVRbavSqWED6f2RlIZuoV4BbIEpFfKcazjIj8gOXLtCXLYgYfNARRst3J6oHahFPZEoggdMiE222ngpf9lJIp7ah5EoDdv71179a9MpjYf6vq3xRyYJy8A-QzraQwO_0").unwrap();
         let expected = [profile()];
-        assert!(k.open(&data, 1).unwrap() == expected);
+        let (cloud, with_secrets) = k.open(&data, 1).unwrap();
+        assert!(cloud == expected && !with_secrets);
         assert_eq!(
-            k.seal(&expected, 1, std::array::from_fn(|i| i as u8))
+            k.seal(&expected, 1, std::array::from_fn(|i| i as u8), false)
                 .unwrap(),
             data
         );
@@ -488,6 +563,30 @@ mod tests {
         data[30] ^= 1;
         assert!(k.open(&data, 1).is_err());
         assert!(k.open(&data[..39], 1).is_err());
+    }
+
+    #[test]
+    fn secret_schema_requires_explicit_opt_in_even_for_empty_lists() {
+        let k = Keys::derive(&new_key()).unwrap();
+        let mut row = profile();
+        let mut c = Credentials::default();
+        c.password = "synthetic-only 🔑".into();
+        assert!(k.seal(&[row.clone()], 1, [1; 24], true).is_err());
+        row.credentials = Some(c);
+        let hosts = [row];
+        assert!(k.seal(&hosts, 1, [2; 24], false).is_err());
+        let blob = k.seal(&hosts, 1, [3; 24], true).unwrap();
+        let (decoded, enabled) = k.open(&blob, 1).unwrap();
+        assert!(enabled && decoded == hosts);
+        let empty = k.seal(&[], 2, [4; 24], true).unwrap();
+        let (decoded, enabled) = k.open(&empty, 2).unwrap();
+        assert!(enabled && decoded.is_empty());
+        let mut value = serde_json::to_value(profile()).unwrap();
+        value["credentials"] = serde_json::Value::Null;
+        assert!(serde_json::from_value::<Profile>(value).is_err());
+        let value = serde_json::to_value(&hosts[0]).unwrap();
+        assert!(value["credentials"].get("privateKey").is_some());
+        assert!(value["credentials"].get("private_key").is_none());
     }
 
     #[test]

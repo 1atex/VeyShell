@@ -133,6 +133,7 @@ fn write_rows(file: &mut File, entries: &[Profile]) -> io::Result<()> {
     }
     file.sync_all()
 }
+#[derive(Clone)]
 pub struct Book {
     path: PathBuf,
     pub entries: Vec<Profile>,

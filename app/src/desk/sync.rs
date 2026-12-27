@@ -16,6 +16,11 @@ use zeroize::Zeroizing;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Command {
     Open,
+    Details,
+    Manage,
+    ToggleAuto,
+    ToggleSecrets,
+    ShowCode,
     Create,
     LinkDevice,
     Pull,
@@ -72,16 +77,14 @@ fn review(
     } else {
         tr!("Заменить список в хранилище?")
     };
-    let note = if pull && local == 0 {
-        tr!("Для входа на серверы понадобятся локальные пароли или SSH-ключи.")
-    } else if pull {
+    let note = if pull {
         tr!(
             "Прежний список сохранится в profiles-before-sync.tsv. Пароли и ключи останутся на этом ПК."
         )
     } else if changed {
         tr!("Другое устройство обновило список. При замене его изменения могут быть потеряны.")
     } else {
-        tr!("На других устройствах скачайте список вручную.")
+        tr!("Другие устройства с автообменом получат изменения.")
     };
     approve(
         hwnd,
@@ -92,21 +95,105 @@ fn review(
     )
 }
 
+mod auto;
+mod view;
+use crate::auth::sync_secrets;
+pub(crate) use auto::{QR_TIMER, Runtime, TIMER};
+use view::Code;
+
+pub(super) struct View {
+    current: Option<(String, u64)>,
+    auto: bool,
+    secrets: bool,
+    manage: bool,
+    code: Option<Code>,
+}
+impl Default for View {
+    fn default() -> Self {
+        Self {
+            current: None,
+            auto: true,
+            secrets: false,
+            manage: false,
+            code: None,
+        }
+    }
+}
+impl View {
+    fn refresh(&mut self, link: Option<&Link>) -> Result<(), String> {
+        self.current = link.map(Link::identity).transpose()?;
+        if let Some(l) = link {
+            self.auto = l.auto;
+            self.secrets = l.secrets;
+        } else {
+            self.manage = false;
+        }
+        Ok(())
+    }
+}
+fn consent(hwnd: HWND) -> bool {
+    approve(
+        hwnd,
+        tr!(
+            "Синхронизировать данные входа?\n\nВ зашифрованную копию войдут сохранённые пароли, привязанные ключи OpenSSH (включая файлы на диске) и сохранённые парольные фразы. Любой, у кого есть QR-код или ключ восстановления, получит к ним доступ."
+        ),
+    )
+}
+
+enum Import {
+    Manual { joining: bool },
+    Auto(Option<sync_secrets::Prepared>),
+}
 impl Workspace {
     pub(super) fn sync_action(&mut self, op: Command) {
+        self.desk.panel = Some(Panel::Sync);
+        self.hide_code();
+        if op == Command::Details {
+            if let Some(msg) = self.vault_sync.warning.as_deref() {
+                native::dialog(self.hwnd, msg, MB_ICONWARNING);
+                self.desk.vault.manage = self.desk.vault.current.is_some();
+            }
+            return;
+        }
+        if op == Command::Open {
+            self.desk.vault = Default::default();
+            if let Err(e) = Store::snapshot().and_then(|l| self.desk.vault.refresh(l.as_ref())) {
+                native::dialog(self.hwnd, &e, MB_ICONWARNING);
+            }
+            return;
+        }
         let result = Store::open().and_then(|store| {
             let link = store.read()?;
             let current = link.as_ref().map(Link::identity).transpose()?;
-            if op == Command::Open {
-                self.desk.linked_vault = current;
-                return Ok(None);
-            }
-            if self.desk.linked_vault != current {
-                self.desk.linked_vault = current;
+            if self.desk.vault.current != current {
+                self.desk.vault.refresh(link.as_ref())?;
                 return Err(conflict());
             }
+            let old = link.as_ref().map(|l| (l.auto, l.secrets));
             let result = self.change_vault(op, &store, link);
-            self.desk.linked_vault = store.read()?.as_ref().map(Link::identity).transpose()?;
+            let next = store.read()?;
+            if old.is_some() && next.is_none() {
+                self.desk.vault = Default::default();
+            }
+            self.desk.vault.refresh(next.as_ref())?;
+            if old != next.as_ref().map(|l| (l.auto, l.secrets))
+                || current != self.desk.vault.current
+            {
+                self.vault_sync.warning = None;
+                self.vault_sync.checked = if current != self.desk.vault.current && next.is_some() {
+                    Some(std::time::Instant::now())
+                } else {
+                    None
+                };
+                unsafe {
+                    use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
+                    if next.as_ref().is_some_and(|l| l.auto && l.revision > 0) {
+                        SetTimer(Some(self.hwnd), TIMER, 3000, None);
+                    } else {
+                        let _ = KillTimer(Some(self.hwnd), TIMER);
+                    }
+                }
+            }
             result
         });
         self.desk.panel = Some(Panel::Sync);
@@ -130,30 +217,95 @@ impl Workspace {
         use Command::*;
         let hwnd = self.hwnd;
         let local = self.book.entries.len();
-        if matches!(op, Pull | LinkDevice) && self.cannot_restart() {
+        let busy = self.cannot_restart();
+        let ui = &mut self.desk.vault;
+        if op == Manage {
+            ui.manage = !ui.manage;
+            return Ok(None);
+        }
+        if op == ToggleAuto {
+            if let Some(mut l) = link {
+                l.auto = !l.auto;
+                store.save(&l)?;
+            } else {
+                ui.auto = !ui.auto;
+            }
+            return Ok(None);
+        }
+        if op == ToggleSecrets {
+            if ui.secrets
+                && link.is_some()
+                && !approve(
+                    hwnd,
+                    tr!(
+                        "Остановить обмен паролями и ключами?\n\nАвтообмен приостановится. Чтобы убрать данные входа из хранилища, отправьте с ПК список без них или удалите хранилище. Локальные копии сохранятся."
+                    ),
+                )
+            {
+                return Ok(None);
+            }
+            if !ui.secrets && !consent(hwnd) {
+                return Ok(None);
+            }
+            if let Some(mut l) = link {
+                l.secrets = !l.secrets;
+                if !l.secrets {
+                    l.auto = false;
+                } else if l.revision > 0 {
+                    let key = l.key.clone();
+                    let Some((revision, cloud, shared)) =
+                        run(hwnd, false, move || sync_api::get(&key))?
+                    else {
+                        return Ok(None);
+                    };
+                    let mut preview = self.book.sync_preview(&cloud).map_err(|e| e.to_string())?;
+                    if !shared && revision == l.revision && preview.push == Changes::default() {
+                        sync_secrets::export_explicit(&mut preview.upload)?;
+                        self.book.check_sync(&preview).map_err(|e| e.to_string())?;
+                        self.send_profiles(store, l, preview.upload, revision)?;
+                        return Ok(None);
+                    }
+                }
+                ui.manage = true;
+                l.baseline.clear();
+                store.save(&l)?;
+                return Ok(Some(tr!(
+                    "Выберите «Отправить с ПК» или «Скачать на ПК» для сверки копий."
+                )));
+            } else {
+                ui.secrets = !ui.secrets;
+            }
+            return Ok(None);
+        }
+        if matches!(op, Pull | LinkDevice) && busy {
             return Err(tr!("Сначала завершите подключения и фоновые операции.").into());
         }
+        let fresh = |key| Link {
+            key,
+            revision: 0,
+            auto: ui.auto,
+            secrets: ui.secrets,
+            baseline: String::new(),
+        };
         let (mut link, joining) = match (op, link) {
             (Create, None) => {
-                let preview = self.book.sync_preview(&[]).map_err(|e| e.to_string())?;
+                let mut preview = self.book.sync_preview(&[]).map_err(|e| e.to_string())?;
                 if !approve(
                     hwnd,
                     &tr!(format!(
-                        "Создать зашифрованное хранилище на veyshell.tech?\n\nСерверов · {local}\nПередаются имена, группы, адреса, порты и логины. Сохраните ключ восстановления в менеджере паролей."
+                        "Создать зашифрованное хранилище на veyshell.tech?\n\nСерверов · {local}\nСохраните ключ восстановления в менеджере паролей. Без него восстановить данные будет невозможно."
                     )),
                 ) {
                     return Ok(None);
                 }
+                let link = fresh(sync_api::new_key());
+                if link.secrets {
+                    sync_secrets::export_explicit(&mut preview.upload)?;
+                }
                 self.book.check_sync(&preview).map_err(|e| e.to_string())?;
-                let link = Link {
-                    key: sync_api::new_key(),
-                    revision: 0,
-                };
                 store.save(&link)?;
                 self.send_profiles(store, link, preview.upload, 0)?;
-                return Ok(Some(tr!(
-                    "Хранилище создано. Скопируйте ключ для подключения других устройств."
-                )));
+                return Ok(None);
             }
             (LinkDevice, None) => {
                 let Some(key) = native::recovery_key(
@@ -166,12 +318,26 @@ impl Workspace {
                 };
                 let key = Zeroizing::new(key.trim().to_owned());
                 sync_api::vault_id(&key)?;
-                (Link { key, revision: 0 }, true)
+                (fresh(key), true)
             }
             (Create | LinkDevice, Some(_)) | (_, None) => return Err(conflict()),
             (_, Some(link)) => (link, false),
         };
         match op {
+            ShowCode => {
+                if link.revision == 0 {
+                    return Err(conflict());
+                }
+                if approve(
+                    hwnd,
+                    tr!(
+                        "Показать QR-код на 60 секунд?\n\nДаже фотография кода даёт постоянный доступ ко всему хранилищу. Сканируйте только своим устройством."
+                    ),
+                ) {
+                    self.show_code(&link.key)?;
+                }
+                return Ok(None);
+            }
             CopyKey => {
                 if approve(
                     hwnd,
@@ -217,8 +383,8 @@ impl Workspace {
             Pull | Push | LinkDevice => {}
             _ => return Err(conflict()),
         }
-        let (version, cloud) = if op == Push && link.revision == 0 {
-            (0, vec![])
+        let (version, cloud, secrets) = if op == Push && link.revision == 0 {
+            (0, vec![], false)
         } else {
             let key = link.key.clone();
             let Some(data) = run(hwnd, false, move || sync_api::get(&key))? else {
@@ -229,15 +395,30 @@ impl Workspace {
         if version < link.revision {
             return Err(conflict());
         }
-        let preview = self.book.sync_preview(&cloud).map_err(|e| e.to_string())?;
         let pull = op != Push;
-        let delta = if pull { preview.pull } else { preview.push };
-        if delta == Changes::default() && version != 0 {
-            self.book.check_sync(&preview).map_err(|e| e.to_string())?;
-            link.revision = version;
-            store.save(&link)?;
-            return Ok(Some(tr!("Списки серверов совпадают.")));
+        if pull && secrets && !link.secrets {
+            if !consent(hwnd) {
+                return Ok(None);
+            }
+            link.secrets = true;
         }
+        if pull && !secrets {
+            link.secrets = false;
+        }
+        if !pull
+            && secrets
+            && !link.secrets
+            && !approve(
+                hwnd,
+                tr!(
+                    "Заменить копию в хранилище списком без паролей и ключей? Другие устройства сохранят свои локальные данные."
+                ),
+            )
+        {
+            return Ok(None);
+        }
+        let mut preview = self.book.sync_preview(&cloud).map_err(|e| e.to_string())?;
+        let delta = if pull { preview.pull } else { preview.push };
         if !review(
             hwnd,
             pull,
@@ -249,42 +430,106 @@ impl Workspace {
         ) {
             return Ok(None);
         }
-        self.book.check_sync(&preview).map_err(|e| e.to_string())?;
         if pull {
-            if self.cannot_restart() {
-                return Err(tr!("Сначала завершите подключения и фоновые операции.").into());
-            }
-            if joining {
-                store.save(&link)?;
-            }
-            if let Err(e) = self.book.apply_sync(&preview) {
-                if joining {
-                    store.forget()?;
-                }
-                return Err(e.to_string());
-            }
-            for t in self.tabs.iter_mut().chain(self.closed.tabs_mut()) {
-                t.selected = None;
-                t.key = None;
-                t.view.key = false;
-                t.view.filename = None;
-                t.access = Default::default();
-            }
-            self.fields.clear_secret();
-            self.changes = Default::default();
-            self.desk = Desk::new();
-            self.desk.sync_profiles(&self.book);
-            self.desk.load_preferences(&store.root);
-            self.reload_background();
-            self.load_typography();
-            self.layout();
-            link.revision = version;
-            store.save(&link)?;
-            Ok(Some(tr!("Список на этом ПК обновлён.")))
+            self.receive_profiles(
+                store,
+                link,
+                &cloud,
+                version,
+                &preview,
+                Import::Manual { joining },
+            )?;
         } else {
+            if link.secrets {
+                if !consent(hwnd) {
+                    return Ok(None);
+                }
+                sync_secrets::export_explicit(&mut preview.upload)?;
+            }
+            self.book.check_sync(&preview).map_err(|e| e.to_string())?;
             self.send_profiles(store, link, preview.upload, version)?;
-            Ok(Some(tr!("Список в хранилище обновлён.")))
         }
+        self.desk.vault.manage = false;
+        Ok(None)
+    }
+
+    fn receive_profiles(
+        &mut self,
+        store: &Store,
+        mut link: Link,
+        rows: &[sync_api::Profile],
+        version: u64,
+        preview: &crate::profiles::sync::Preview,
+        mode: Import,
+    ) -> Result<(), String> {
+        let joining = matches!(mode, Import::Manual { joining: true });
+        let batch = match mode {
+            Import::Auto(batch) => batch,
+            Import::Manual { .. } if link.secrets => {
+                let copy = rows.to_vec();
+                let Some(prepared) = run(self.hwnd, false, move || sync_secrets::prepare(&copy))?
+                else {
+                    return Ok(());
+                };
+                Some(prepared)
+            }
+            _ => None,
+        };
+        if self.cannot_restart() {
+            return Err(tr!("Сначала завершите подключения и фоновые операции.").into());
+        }
+        self.book.check_sync(preview).map_err(|e| e.to_string())?;
+        if joining {
+            store.save(&link)?;
+        }
+        let apply = (|| {
+            if link.secrets {
+                batch.ok_or_else(conflict)?.commit()?;
+            }
+            if preview.pull != Changes::default() {
+                self.book.apply_sync(preview).map_err(|e| e.to_string())?;
+            }
+            Ok::<_, String>(())
+        })();
+        if let Err(e) = apply {
+            if joining {
+                store.forget()?;
+            }
+            return Err(e);
+        }
+
+        let page = self.desk.page;
+        for t in self.tabs.iter_mut().chain(self.closed.tabs_mut()) {
+            t.selected = None;
+            t.key = None;
+            t.view.key = false;
+            t.view.filename = None;
+            t.access = Default::default();
+        }
+        self.fields.clear_secret();
+        self.changes = Default::default();
+        self.desk = Desk::new();
+        self.desk.sync_profiles(&self.book);
+        self.desk.load_preferences(&store.root);
+        self.reload_background();
+        self.load_typography();
+        self.desk.page = if matches!(page, Page::Servers | Page::Settings | Page::Terminal) {
+            page
+        } else {
+            Page::Servers
+        };
+        self.layout();
+        link.revision = version;
+        let mut local = self
+            .book
+            .sync_preview(rows)
+            .map_err(|e| e.to_string())?
+            .upload;
+        if link.secrets {
+            sync_secrets::export(&mut local)?;
+        }
+        link.baseline = auto::digest(&local)?;
+        store.save(&link)
     }
     fn send_profiles(
         &self,
@@ -294,111 +539,11 @@ impl Workspace {
         version: u64,
     ) -> Result<(), String> {
         let key = link.key.clone();
+        link.baseline = auto::digest(&upload)?;
         link.revision = run(self.hwnd, true, move || {
-            sync_api::put(&key, version, &upload)
+            sync_api::put(&key, version, &upload, link.secrets)
         })?
         .ok_or_else(conflict)?;
         store.save(&link)
-    }
-}
-
-impl Frame<'_> {
-    pub(super) fn sync_panel(&self) {
-        use Command::*;
-        let (p, d, c) = (&self.p, self.d, self.c);
-        let revision = d.linked_vault.as_ref().map(|(_, r)| *r);
-        let h = if revision.is_some() { 366. } else { 302. };
-        let (x, y) = ((d.width - 526.) / 2., (d.height - h) / 2.);
-        let area = rect(x, y, 526., h);
-        self.dialog_surface(area);
-        self.bind(area, Surface);
-        self.dialog_header(
-            rect(x + 22., y + 10., 482., 46.),
-            tr!("Синхронизация серверов"),
-            "sync",
-        );
-        let num = self.app.book.entries.len();
-        let card = rect(x + 20., y + 66., 486., 116.);
-        c.fill(card, 20., p.high);
-        c.label(
-            rect(x + 36., y + 76., 204., 28.),
-            &tr!(format!("На этом ПК · {num}")),
-            Font::Heavy,
-            p.ink,
-        );
-        let status = match revision {
-            None => tr!("Не подключено").to_owned(),
-            Some(0) => tr!("Ожидает подтверждения").to_owned(),
-            Some(r) => tr!(format!("Версия · {r}")),
-        };
-        let chip = rect(x + 289., y + 76., 200., 28.);
-        c.fill(chip, 14., p.sel);
-        c.center(chip, &status, Font::Heavy, p.fg);
-        self.small(
-            rect(x + 36., y + 110., 458., 24.),
-            tr!("Вручную · имена, группы, адреса, порты и логины."),
-        );
-        self.small(
-            rect(x + 36., y + 136., 458., 24.),
-            tr!("Сквозное шифрование · пароли и SSH-ключи остаются на ПК."),
-        );
-        if let Some(rev) = revision {
-            self.button(
-                rect(x + 20., y + 198., 238., 44.),
-                Cloud(Pull),
-                tr!("Скачать на ПК"),
-                "download",
-                true,
-            );
-            self.button(
-                rect(x + 268., y + 198., 238., 44.),
-                Cloud(Push),
-                tr!("Отправить с ПК"),
-                "arrow_upward",
-                false,
-            );
-            self.button(
-                rect(x + 20., y + 252., 238., 44.),
-                Cloud(CopyKey),
-                tr!("Скопировать ключ"),
-                "key",
-                false,
-            );
-            self.button(
-                rect(x + 268., y + 252., 238., 44.),
-                Cloud(Forget),
-                tr!("Отключить ПК"),
-                "close",
-                false,
-            );
-            if rev > 0 {
-                self.text_button(
-                    rect(x + 20., y + 304., 486., 44.),
-                    Cloud(Delete),
-                    tr!("Удалить хранилище"),
-                    "delete",
-                );
-            } else {
-                self.small(
-                    rect(x + 30., y + 305., 465., 42.),
-                    tr!("Скачайте список или повторите отправку."),
-                );
-            }
-        } else {
-            self.button(
-                rect(x + 20., y + 198., 486., 42.),
-                Cloud(LinkDevice),
-                tr!("Подключить по ключу"),
-                "key",
-                true,
-            );
-            self.button(
-                rect(x + 20., y + 248., 486., 38.),
-                Cloud(Create),
-                tr!("Создать хранилище"),
-                "add",
-                false,
-            );
-        }
     }
 }

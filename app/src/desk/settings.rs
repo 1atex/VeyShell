@@ -306,7 +306,7 @@ impl Frame<'_> {
                 ),
                 (0, 2) => {
                     for (j, col) in Palette::accents(d.light).into_iter().enumerate() {
-                        let rr = rect(right - 256. + j as f32 * 44., cy - 18., 36., 36.);
+                        let rr = rect(right - 256. + j as f32 * 32., cy - 14., 28., 28.);
                         let t = if d.accent == j {
                             self.fade(Accent(j))
                         } else {

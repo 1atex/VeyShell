@@ -672,6 +672,27 @@ impl Frame<'_> {
                 );
             }
         }
+        if end - x > 670.
+            && !self.app.changes.available()
+            && self.app.toolbox.undo.is_empty()
+            && self.app.toolbox.reply.is_none()
+        {
+            let full = end - x > 794.;
+            let width = if full { 164. } else { 42. };
+            self.text_button(
+                rect(end - 424. - width, y, width, 41.),
+                Cloud(sync::Command::Open),
+                if full {
+                    tr!("Синхронизация")
+                } else {
+                    ""
+                },
+                "sync",
+            );
+            if self.app.vault_sync.warning.is_some() {
+                c.fill(rect(end - 435., y + 5., 8., 8.), 4., p.amber);
+            }
+        }
         self.button(
             rect(end - 418., y, 144., 41.),
             Digest(fleet::Command::Open),

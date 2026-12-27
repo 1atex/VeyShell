@@ -121,6 +121,7 @@ impl Book {
                 new_id(&mut ids)
             };
             upload.push(Remote {
+                credentials: None,
                 id,
                 name: p.name.clone(),
                 group: p.group.clone(),
@@ -180,6 +181,7 @@ mod tests {
 
     fn remote(id: &str, name: &str) -> Remote {
         Remote {
+            credentials: None,
             id: id.into(),
             name: name.into(),
             group: "QA".into(),

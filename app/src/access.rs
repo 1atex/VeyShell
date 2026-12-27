@@ -93,7 +93,7 @@ impl Tab {
         self.view.filename = path.file_name().map(|name| {
             let name = name.to_string_lossy();
             if generated {
-                format!("Ed25519 · {}", &name[name.len().saturating_sub(8)..])
+                format!("SSH · {}", &name[name.len().saturating_sub(8)..])
             } else {
                 name.into_owned()
             }

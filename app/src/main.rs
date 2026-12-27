@@ -38,6 +38,7 @@ use windows::{
 };
 use workspace::Workspace;
 
+const HIDE_CODE: u32 = WM_APP + 33;
 const NETWORK: u32 = WM_APP + 1;
 const LAYOUT: u32 = WM_APP + 2;
 const REDRAW: u32 = WM_APP + 3;
@@ -105,8 +106,10 @@ fn run() -> Result<()> {
         app.restore_focus();
         app.prepare_first_launch();
         app.start_update_check();
+        app.start_sync();
         let mut m = MSG::default();
         while app.next_message(&mut m) {
+            app.check_code();
             app.expire_closed();
             app.expire_deletions(false);
             match m.message {
@@ -119,7 +122,11 @@ fn run() -> Result<()> {
                     app.poll_country();
                     app.check_tools();
                     app.poll_update();
+                    app.poll_sync();
                 }
+                HIDE_CODE => app.hide_code(),
+                WM_TIMER if m.hwnd == hwnd && m.wParam.0 == desk::sync::TIMER => app.start_sync(),
+                WM_TIMER if m.hwnd == hwnd && m.wParam.0 == desk::sync::QR_TIMER => app.hide_code(),
                 EXIT_REQUEST => {
                     if !app.bulk.busy()
                         && app.tabs.iter().all(|t| app.confirm_recovery_exit(t))
@@ -237,6 +244,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
             }
             WM_ENABLE if wp.0 != 0 => post(NETWORK),
 
+            WM_ACTIVATEAPP if wp.0 == 0 => post(HIDE_CODE),
             WM_SETFOCUS | WM_KILLFOCUS | WM_COMMAND => post(REDRAW),
             WM_DPICHANGED => {
                 let r = *(lp.0 as *const RECT);

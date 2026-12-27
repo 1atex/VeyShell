@@ -56,22 +56,28 @@ pub fn tail(value: &str, limit: usize) -> String {
         )
     }
 }
-pub(super) static ACCENT_NAMES: veyra_i18n::Pair<[&str; 6]> = veyra_i18n::pair!([
+pub(super) static ACCENT_NAMES: veyra_i18n::Pair<[&str; 8]> = veyra_i18n::pair!([
     "Сланец",
     "Шалфей",
     "Лагуна",
     "Песок",
     "Розовый кварц",
     "Серебро",
+    "Аметист",
+    "Мандарин",
 ]);
-const DARK_ACCENTS: [u32; 6] = [ACCENT, 0xb6c9aa, 0x9ecacb, 0xdac6a0, 0xe3bcb9, 0xc3c9ce];
-const LIGHT_ACCENTS: [u32; 6] = [
+const DARK_ACCENTS: [u32; 8] = [
+    ACCENT, 0xb6c9aa, 0x9ecacb, 0xdac6a0, 0xe3bcb9, 0xc3c9ce, 0xd3c0fa, 0xffbb95,
+];
+const LIGHT_ACCENTS: [u32; 8] = [
     light::ACCENT,
     0x405636,
     0x265858,
     0x614d29,
     0x683f40,
     0x424e57,
+    0x513775,
+    0x72381f,
 ];
 thread_local! {
     static CURRENT: std::cell::Cell<Palette> = std::cell::Cell::new(Palette::standard(false, 0));
@@ -99,7 +105,7 @@ pub struct Palette {
     pub warm: u32,
 }
 impl Palette {
-    pub(super) fn accents(light: bool) -> [u32; 6] {
+    pub(super) fn accents(light: bool) -> [u32; 8] {
         if light { LIGHT_ACCENTS } else { DARK_ACCENTS }
     }
     pub(crate) fn publish(d: &Desk) {
@@ -117,6 +123,18 @@ impl Palette {
     }
     fn new(d: &Desk) -> Self {
         let mut p = Self::standard(d.light, d.accent);
+        if d.accent >= 6 {
+            for color in [
+                &mut p.base,
+                &mut p.workspace,
+                &mut p.card,
+                &mut p.high,
+                &mut p.rail,
+                &mut p.hover,
+            ] {
+                *color = mix(*color, p.sel, 0.22);
+            }
+        }
         d.containers.apply(&mut p, d);
         p
     }
@@ -142,13 +160,17 @@ impl Palette {
                     0xede0c5,
                     0xf2dad8,
                     0xdce1e5,
+                    0xe5dcf5,
+                    0xf6decb,
                 ][i],
                 green: 0x375837,
                 sky: 0x30557a,
                 error: 0x89373f,
                 amber: 0x674f1a,
                 sage: 0xe6ecdf,
-                warm: [0xe0e7ed, 0xe7ebdf, 0xdfeae9, 0xeee7d9, 0xf2e5e3, 0xe5e8eb][i],
+                warm: [
+                    0xe0e7ed, 0xe7ebdf, 0xdfeae9, 0xeee7d9, 0xf2e5e3, 0xe5e8eb, 0xece7f3, 0xf5e7db,
+                ][i],
             }
         } else {
             Self {
@@ -162,14 +184,20 @@ impl Palette {
                 ink: INK,
                 sub: MUTED,
                 fg,
-                on: [ON_ACCENT, 0x23331f, 0x103236, 0x352c16, 0x3c2326, 0x202d34][i],
-                sel: [SECONDARY, 0x374636, 0x294749, 0x49402e, 0x503839, 0x37434b][i],
+                on: [
+                    ON_ACCENT, 0x23331f, 0x103236, 0x352c16, 0x3c2326, 0x202d34, 0x291e3c, 0x371b0c,
+                ][i],
+                sel: [
+                    SECONDARY, 0x374636, 0x294749, 0x49402e, 0x503839, 0x37434b, 0x423753, 0x4c382a,
+                ][i],
                 green: OK,
                 sky: 0x9bc7ec,
                 error: ERROR,
                 amber: 0xdcc89f,
                 sage: 0x29342d,
-                warm: [0x263442, 0x2e392d, 0x243738, 0x37332a, 0x3c3031, 0x31373b][i],
+                warm: [
+                    0x263442, 0x2e392d, 0x243738, 0x37332a, 0x3c3031, 0x31373b, 0x352d42, 0x392c25,
+                ][i],
             }
         }
     }

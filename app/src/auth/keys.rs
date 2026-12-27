@@ -11,8 +11,8 @@ use veyra_ssh::authkey;
 use zeroize::Zeroizing;
 
 const PREFIX: &str = "id_ed25519_";
-const MAX_KEY: u64 = 4096;
-const FILE_TAG: &str = "file:";
+const MAX_KEY: u64 = 65536;
+pub(super) const FILE_TAG: &str = "file:";
 fn msg_file_error() -> &'static str {
     tr!("Выберите локальный файл закрытого SSH-ключа до 1 МиБ.")
 }
@@ -20,7 +20,7 @@ fn msg_changed() -> &'static str {
     tr!("Привязка ключа изменилась. Выберите профиль или файл заново.")
 }
 
-fn directory() -> Result<PathBuf, String> {
+pub(super) fn directory() -> Result<PathBuf, String> {
     let root = std::env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
         .filter(|root| root.is_absolute())
@@ -28,7 +28,7 @@ fn directory() -> Result<PathBuf, String> {
     Ok(root.join("Veyra").join("keys"))
 }
 
-fn digest(key: &[u8]) -> String {
+pub(super) fn digest(key: &[u8]) -> String {
     hex::encode(Sha256::digest(key))
 }
 
@@ -36,7 +36,7 @@ fn filename(id: &str) -> String {
     format!("{PREFIX}{}", &id[..32])
 }
 
-fn target(id: &str) -> String {
+pub(super) fn target(id: &str) -> String {
     format!("Veyra/ssh/key/{id}")
 }
 
@@ -45,7 +45,7 @@ pub(super) fn binding(user: &str, host: &str, port: u16) -> String {
 }
 
 // Keep a single endpoint slot. Old 64-character IDs are never parsed as paths.
-fn file_path(value: &str) -> Result<&Path, String> {
+pub(super) fn file_path(value: &str) -> Result<&Path, String> {
     let path = Path::new(value);
     if path.is_absolute()
         && matches!(path.components().next(), Some(Component::Prefix(p)) if matches!(p.kind(), Prefix::Disk(_)))
@@ -154,7 +154,7 @@ fn generated(path: &Path) -> Result<(String, String), String> {
     Ok((key.id, authkey::public(&key.data)?))
 }
 
-fn managed_path(dir: &Path, id: &str) -> Result<PathBuf, String> {
+pub(super) fn managed_path(dir: &Path, id: &str) -> Result<PathBuf, String> {
     if id.starts_with(FILE_TAG) {
         return Err(
             tr!("Уже привязан внешний ключ. Сначала отвяжите его в разделе «SSH-ключ».").into(),
@@ -200,7 +200,7 @@ pub fn discard(path: &Path) -> Result<(), String> {
     vault::remove(&target(&id))
 }
 
-fn stage(dir: &Path, contents: &[u8]) -> io::Result<NamedTempFile> {
+pub(super) fn stage(dir: &Path, contents: &[u8]) -> io::Result<NamedTempFile> {
     let mut file = NamedTempFile::new_in(dir)?;
     file.write_all(contents)?;
     file.as_file().sync_all()?;
