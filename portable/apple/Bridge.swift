@@ -75,12 +75,6 @@ final class VeyModel: ObservableObject {
         }
         if let message = data["error"] as? String { error = message }
         if let sync = data["sync"] as? Bool { syncPage = sync }
-        #if targetEnvironment(simulator) && DEBUG
-        if showHome && screen == nil && ProcessInfo.processInfo.arguments.contains("--preview-sync") {
-            syncPage = true
-            ru = true
-        }
-        #endif
         if showHome {
             attach()
         } else if let screen {
@@ -113,6 +107,16 @@ final class VeyModel: ObservableObject {
             root.view.addSubview(view.view)
             view.didMove(toParent: root)
             screen = view
+            #if targetEnvironment(simulator)
+            // CI launches the installed simulator app a second time to inspect
+            // the Russian sync tab after SwiftUI has attached both tabs.
+            if ProcessInfo.processInfo.environment["VEYSHELL_PREVIEW_SCREEN"] == "sync-ru" {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+                    self?.ru = true
+                    self?.syncPage = true
+                }
+            }
+            #endif
         }
         view.overrideUserInterfaceStyle = dark ? .dark : .light
         view.view.backgroundColor = dark ? UIColor(red: 0.06, green: 0.09, blue: 0.10, alpha: 1) : .systemBackground

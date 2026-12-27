@@ -45,12 +45,6 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev libsecret-1-dev libjsoncpp-dev xvfb dbus-x11
-      - name: Start iPhone simulator while compiling
-        if: matrix.platform == 'ios'
-        run: |
-          phone=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(d["udid"] for r,g in sorted(json.load(sys.stdin)["devices"].items(),reverse=True) if ".iOS-" in r for d in g if d["name"].startswith("iPhone")))')
-          echo "$phone" > "$RUNNER_TEMP/phone-id"
-          xcrun simctl boot "$phone" || xcrun simctl bootstatus "$phone" -b
       - name: Generate the platform runner
         run: |
           python3 -m venv "$RUNNER_TEMP/runner-venv"
@@ -90,6 +84,12 @@ jobs:
           cp -R build/ios/iphoneos/Runner.app Payload/
           test -f Payload/Runner.app/Runner
           ditto -c -k --keepParent Payload dist/VeyShell-ios-unsigned.ipa
+      - name: Start iPhone simulator while compiling
+        if: matrix.platform == 'ios'
+        run: |
+          phone=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(d["udid"] for r,g in sorted(json.load(sys.stdin)["devices"].items(),reverse=True) if ".iOS-" in r for d in g if d["name"].startswith("iPhone")))')
+          echo "$phone" > "$RUNNER_TEMP/phone-id"
+          xcrun simctl boot "$phone" || xcrun simctl bootstatus "$phone" -b
       - name: iOS Simulator
         if: matrix.platform == 'ios'
         run: |
@@ -125,10 +125,21 @@ jobs:
           kill -0 "${launch##* }"
           xcrun simctl io "$phone" screenshot "$RUNNER_TEMP/phone.png"
           xcrun simctl terminate "$phone" "$bundle_id"
-          launch=$(xcrun simctl launch "$phone" "$bundle_id" --preview-sync)
-          sleep 20
+          launch=$(SIMCTL_CHILD_VEYSHELL_PREVIEW_SCREEN=sync-ru xcrun simctl launch "$phone" "$bundle_id")
+          sleep 35
           kill -0 "${launch##* }"
           xcrun simctl io "$phone" screenshot "$RUNNER_TEMP/phone-sync.png"
+          source "$RUNNER_TEMP/runner-venv/bin/activate"
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+          from PIL import Image, ImageChops
+          base = Path(os.environ["RUNNER_TEMP"])
+          home, sync = (Image.open(base / name).convert("RGB").resize((96, 192)) for name in ("phone.png", "phone-sync.png"))
+          delta = ImageChops.difference(home, sync).convert("L")
+          if sum(delta.histogram()[16:]) < 1000:
+              raise SystemExit("Expected distinct home and sync screenshots")
+          PY
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: matrix.platform == 'ios'
         with:
