@@ -239,10 +239,12 @@ void main() {
       await expectLater(b.push(), code('secretsRequired'));
       expect(remote.n, 1);
       expect((await b.credentials('a')).password, secret.password);
-      await a.theme('amber');
+      await a.theme('amber', dark: false, russian: true);
       final restarted = HostLibrary(local: local, transport: remote);
       await restarted.load();
       expect(restarted.palette, 'amber');
+      expect(restarted.dark, isFalse);
+      expect(restarted.russian, isTrue);
       expect(restarted.autoSync, isTrue);
       expect(restarted.syncSecrets, isTrue);
       expect(restarted.remoteSecrets, isTrue);

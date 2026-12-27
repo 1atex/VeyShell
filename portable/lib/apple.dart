@@ -61,9 +61,11 @@ extension _AppleHome on _HomeState {
           await book.remove(existing().id);
           break;
         case 'settings':
-          if (context.ru != a['ru']) widget.onLanguage(a['ru'] == true);
-          if ((context.colors.brightness == Brightness.dark) != a['dark'])
-            widget.onTheme();
+          await book.theme(
+            book.palette,
+            dark: a['dark'] as bool,
+            russian: context.ru != a['ru'] ? a['ru'] as bool : null,
+          );
           break;
         case 'theme':
           await book.theme(a['palette'] as String);

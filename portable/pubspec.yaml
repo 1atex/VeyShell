@@ -15,6 +15,7 @@ dependencies:
   flutter_secure_storage: 11.2.0
   path_provider: ^2.1.5
   xterm: 4.0.0
+  qr: 4.0.1
 dev_dependencies:
   flutter_test:
     sdk: flutter

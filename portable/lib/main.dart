@@ -44,8 +44,15 @@ class _VeyShellState extends State<VeyShell> with WidgetsBindingObserver {
   String _palette = 'mint';
 
   void _updateColors() {
-    if (_palette != widget.library.palette) {
-      setState(() => _palette = widget.library.palette);
+    final book = widget.library;
+    final lang = book.russian;
+    final locale = lang == null ? null : Locale(lang ? 'ru' : 'en');
+    if (_palette != book.palette || _dark != book.dark || _locale != locale) {
+      setState(() {
+        _palette = book.palette;
+        _dark = book.dark;
+        _locale = locale;
+      });
     }
   }
 
@@ -91,19 +98,14 @@ class _VeyShellState extends State<VeyShell> with WidgetsBindingObserver {
         if (_hidden) ColoredBox(color: context.colors.surface),
       ],
     ),
-    home: _Home(
-      widget.library,
-      onLanguage: (ru) => setState(() => _locale = Locale(ru ? 'ru' : 'en')),
-      onTheme: () => setState(() => _dark = !_dark),
-    ),
+    home: _Home(widget.library),
   );
 }
 
 class _Home extends StatefulWidget {
-  const _Home(this.book, {required this.onLanguage, required this.onTheme});
+  const _Home(this.book);
   final HostLibrary book;
-  final ValueChanged<bool> onLanguage;
-  final VoidCallback onTheme;
+
   @override
   State<_Home> createState() => _HomeState();
 }
@@ -474,11 +476,14 @@ class _HomeState extends State<_Home> {
                         ),
                     ],
                     onSelected: (s) async {
-                      if (s == 'theme') return widget.onTheme();
-                      if (s == 'language')
-                        return widget.onLanguage(!context.ru);
                       try {
-                        await book.theme(s);
+                        if (s == 'theme') {
+                          await book.theme(book.palette, dark: !book.dark);
+                        } else if (s == 'language') {
+                          await book.theme(book.palette, russian: !context.ru);
+                        } else {
+                          await book.theme(s);
+                        }
                       } catch (e) {
                         if (context.mounted) context.notify(context.error(e));
                       }

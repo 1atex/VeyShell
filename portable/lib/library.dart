@@ -123,6 +123,10 @@ class HostLibrary extends ChangeNotifier {
   int get revision => _revision;
   String _palette = 'mint';
   String get palette => _palette;
+  bool _dark = true;
+  bool get dark => _dark;
+  bool? _russian;
+  bool? get russian => _russian;
   static const palettes = ['mint', 'ocean', 'violet', 'amber'];
   bool _autoSync = false, _syncSecrets = false, _remoteSecrets = false;
   bool _autoBusy = false, _foreground = false, _secretReview = false;
@@ -209,6 +213,8 @@ class HostLibrary extends ChangeNotifier {
     _lastRevision = data?['lastRevision'] ?? 0;
     _revision = data?['revision'] ?? 0;
     _dirty = data?['dirty'] ?? false;
+    _dark = data?['dark'] != false;
+    _russian = data?['russian'] as bool?;
     _palette = palettes.contains(data?['palette']) ? data!['palette'] : 'mint';
     _autoSync = linked && data?['autoSync'] == true;
     _syncSecrets = linked && data?['syncSecrets'] == true;
@@ -229,6 +235,8 @@ class HostLibrary extends ChangeNotifier {
     bool changed, {
     String? detach,
     String? color,
+    bool? dark,
+    bool? russian,
     bool? automatic,
     bool? share,
     bool? hasSecrets,
@@ -245,6 +253,8 @@ class HostLibrary extends ChangeNotifier {
     validateHosts(entries.values.map((e) => e.host).toList());
     final settings = (
       palette: color ?? palette,
+      dark: dark ?? _dark,
+      russian: russian ?? _russian,
       auto: code != null && (automatic ?? autoSync),
       secrets: code != null && (share ?? syncSecrets),
       remote: code != null && (hasSecrets ?? remoteSecrets),
@@ -253,6 +263,8 @@ class HostLibrary extends ChangeNotifier {
     await _local.write({
       'schema': 1,
       'palette': settings.palette,
+      'dark': settings.dark,
+      'russian': settings.russian,
       'autoSync': settings.auto,
       'syncSecrets': settings.secrets,
       'remoteSecrets': settings.remote,
@@ -276,6 +288,8 @@ class HostLibrary extends ChangeNotifier {
     _entries = entries;
     _generation++;
     _palette = settings.palette;
+    _dark = settings.dark;
+    _russian = settings.russian;
     _autoSync = settings.auto;
     _syncSecrets = settings.secrets;
     _remoteSecrets = settings.remote;
@@ -350,10 +364,19 @@ class HostLibrary extends ChangeNotifier {
 
   String get _linkedCode => _code ?? (throw const LibraryError('missing'));
   Future<String> recoveryKey() async => _linkedCode;
-  Future<void> theme(String value) => _run(() async {
-    if (!palettes.contains(value)) throw const LibraryError('invalid');
-    await _commit(_entries, _code, revision, dirty, color: value);
-  });
+  Future<void> theme(String value, {bool? dark, bool? russian}) =>
+      _run(() async {
+        if (!palettes.contains(value)) throw const LibraryError('invalid');
+        await _commit(
+          _entries,
+          _code,
+          revision,
+          dirty,
+          color: value,
+          dark: dark,
+          russian: russian,
+        );
+      });
 
   Future<void> setAuto(bool enabled) => _run(() async {
     if (!linked) throw const LibraryError('missing');

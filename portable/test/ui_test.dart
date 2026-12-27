@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'vault_test.dart' show Memory, Remote;
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -95,11 +96,9 @@ class _Files extends SshSession {
 }
 
 class DemoBook extends HostLibrary {
-  DemoBook(this.hosts);
+  DemoBook(this.hosts) : super(local: Memory(), transport: Remote());
   @override
   final List<Host> hosts;
-  @override
-  Future<void> load() async {}
   @override
   String newId() => 'demo';
   @override

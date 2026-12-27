@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../library.dart';
+import 'pairing.dart';
 import 'style.dart';
 
 class SyncPage extends StatefulWidget {
@@ -47,10 +48,10 @@ class _SyncPageState extends State<SyncPage> {
 
   Future<void> reveal(String key) async {
     if (!mounted) return;
-    await showDialog<void>(
-      context: context,
-      barrierDismissible: false,
-      builder: (c) => AlertDialog(
+    setState(() => busy = false);
+    await showPrivateDialog(
+      context,
+      (c) => AlertDialog(
         scrollable: true,
         title: Text(c.tr('Recovery key', 'Ключ восстановления')),
         content: Column(
@@ -327,6 +328,22 @@ class _SyncPageState extends State<SyncPage> {
                             ? t('Unsent changes', 'Есть локальные изменения')
                             : t('No unsent changes', 'Нет локальных изменений'),
                       ),
+                      if (book.revision > 0)
+                        action(
+                          Icons.qr_code_2_rounded,
+                          t('Show pairing QR', 'Показать QR-код'),
+                          t(
+                            'This QR contains your permanent recovery key. Anyone who scans or photographs it can read, change or delete your vault, including any shared SSH logins. Only show it to your own device. The image hides after one minute, but the key stays valid.',
+                            'В QR-коде постоянный ключ восстановления. Любой, кто отсканирует или сфотографирует код, сможет прочесть, изменить или удалить хранилище, включая сохранённые в нём данные SSH. Показывайте код только своему устройству. Через минуту изображение скроется, но ключ продолжит действовать.',
+                          ),
+                          () async {
+                            final key = await book.recoveryKey();
+                            if (!context.mounted) return;
+                            setState(() => busy = false);
+                            await showPairingCode(context, key);
+                          },
+                          '',
+                        ),
                       const SizedBox(height: 8),
                       SwitchListTile.adaptive(
                         contentPadding: EdgeInsets.zero,
