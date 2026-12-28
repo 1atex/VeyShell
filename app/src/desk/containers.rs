@@ -113,7 +113,10 @@ impl Containers {
         if self.mode == 0 && !d.background.custom_surface() && self.level == 1 && self.tint == 1 {
             return;
         }
-        let seed = self.seed(d);
+        self.tint_palette(p, self.seed(d));
+    }
+
+    pub(super) fn tint_palette(self, p: &mut Palette, seed: u32) {
         let [_, r, g, b] = seed.to_be_bytes();
         let rgb = [r, g, b].map(f32::from);
         let y = rgb[0] * 0.26 + rgb[1] * 0.64 + rgb[2] * 0.10;
@@ -124,17 +127,17 @@ impl Containers {
             let [r, g, b] = delta.map(|v| (level + v * strength).round().clamp(0., 255.) as u8);
             u32::from_be_bytes([0, r, g, b])
         };
-        let (rail, card, high, hover) = if d.light {
+        let (rail, card, high, hover) = if p.light {
             (233., 247., 228., 219.)
         } else {
             (30., 39., 49., 60.)
         };
-        let lift = if d.light {
+        let lift = if p.light {
             [-12., 0., 8.]
         } else {
             [-13., 0., 9.]
         }[self.level];
-        p.base = shade((if d.light { 239. } else { 26. }) + lift);
+        p.base = shade((if p.light { 239. } else { 26. }) + lift);
         p.rail = shade(rail + lift);
         p.card = shade(card + lift);
         p.high = shade(high + lift * 0.75);

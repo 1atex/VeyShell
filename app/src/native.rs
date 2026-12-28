@@ -18,7 +18,7 @@ use zeroize::Zeroizing;
 
 mod modal;
 pub use modal::challenge;
-pub(crate) use modal::{offer_update, progress, recovery_key, wrap_text};
+pub(crate) use modal::{account_passphrase, offer_update, progress, recovery_key, wrap_text};
 
 pub struct Fields {
     pub ids: [HWND; 6],

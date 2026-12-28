@@ -4,7 +4,7 @@ import 'dart:io';
 import 'dart:isolate';
 
 import 'package:cryptography/cryptography.dart';
-import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'vault.dart';
@@ -159,6 +159,12 @@ class GoogleAccount extends ChangeNotifier {
       while (_epoch == epoch) {
         await Future<void>.delayed(const Duration(milliseconds: 2500));
         if (_epoch != epoch) return;
+        // Don't consume a single-use login while a mobile OS can suspend
+        // the HTTP request in the background. The browser stays external.
+        final lifecycle = WidgetsBinding.instance.lifecycleState;
+        if (lifecycle == AppLifecycleState.hidden ||
+            lifecycle == AppLifecycleState.paused)
+          continue;
         final data = await _post('poll', {'id': id, 'secret': secret});
         if (_epoch != epoch) return;
         if (data.isEmpty) continue;

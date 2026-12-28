@@ -27,7 +27,12 @@ pub(crate) fn recovery_key(owner: HWND, text: &str) -> Option<Zeroizing<String>>
     show_inner(owner, text, MB_YESNO | MB_ICONQUESTION, Mode::Recovery).1
 }
 
+pub(crate) fn account_passphrase(owner: HWND, text: &str) -> Option<Zeroizing<String>> {
+    show_inner(owner, text, MB_YESNO | MB_ICONQUESTION, Mode::Passphrase).1
+}
+
 enum Mode<'a> {
+    Passphrase,
     Plain,
     Secret,
     Recovery,
@@ -69,7 +74,7 @@ fn show_inner(
         };
         let previous = GetFocus();
         let enabled = IsWindowEnabled(owner).as_bool();
-        let mut input = if matches!(mode, Mode::Secret | Mode::Recovery) {
+        let mut input = if matches!(mode, Mode::Secret | Mode::Recovery | Mode::Passphrase) {
             let Ok(child) = CreateWindowExW(
                 Default::default(),
                 w!("EDIT"),
@@ -259,6 +264,8 @@ fn run(
                     } else {
                         tr!("Обновить")
                     }
+                } else if matches!(mode, Mode::Passphrase) {
+                    tr!("Продолжить")
                 } else if matches!(mode, Mode::Recovery) {
                     tr!("Сверить")
                 } else if input.is_some() {
@@ -315,13 +322,7 @@ fn run(
                 WM_PAINT if m.hwnd == hwnd => {
                     let mut ps = PAINTSTRUCT::default();
                     BeginPaint(hwnd, &mut ps);
-                    let painted = view.paint(
-                        &mut canvas,
-                        style,
-                        &palette,
-                        &buttons,
-                        matches!(mode, Mode::Recovery),
-                    );
+                    let painted = view.paint(&mut canvas, style, &palette, &buttons, &mode);
                     let _ = EndPaint(hwnd, &ps);
                     painted?;
                     continue;

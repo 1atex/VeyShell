@@ -13,7 +13,7 @@ struct VeySync: View {
     }
 
     private enum KeySheet: String, Identifiable {
-        case enter, show, scan
+        case enter, show, scan, restored
         var id: String { rawValue }
     }
 
@@ -109,7 +109,7 @@ struct VeySync: View {
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
             password = ""; repeated = ""
             // Close a revealed key before the app switcher takes its snapshot.
-            if sheet == .show || sheet == .enter {
+            if sheet == .show || sheet == .enter || sheet == .restored {
                 key = ""
                 sheet = nil
             }
@@ -132,7 +132,7 @@ struct VeySync: View {
             if model.googlePending {
                 HStack {
                     ProgressView()
-                    Text(tr("Finish signing in in your browser", "Завершите вход в браузере"))
+                    Text(tr("Continue in your browser", "Завершите вход в браузере"))
                     Spacer()
                     Button(cancel) { model.call("googleCancel") }
                 }
@@ -169,7 +169,7 @@ struct VeySync: View {
                             Text(tr("Keep your recovery key. Your vault and linked devices will stay in place.",
                                     "Сохраните ключ восстановления. Хранилище и подключения устройств сохранятся."))
                         }
-                } else if model.linked {
+                } else if model.linked && model.revision > 0 {
                     passwordForm
                 } else {
                     Text(tr("No backup yet. Create a vault or link this device below first.",
@@ -200,7 +200,7 @@ struct VeySync: View {
                 .textContentType(saving ? .newPassword : .password)
             if saving {
                 SecureField(tr("Repeat password", "Повторите пароль"), text: $repeated).textContentType(.newPassword)
-            } else { privacyChoice }
+            }
             control(saving ? tr("Back up key", "Сохранить копию ключа") : tr("Unlock backup", "Открыть копию"),
                     saving ? "lock.fill" : "lock.open", primary: true) {
                 submitting = true
@@ -212,7 +212,7 @@ struct VeySync: View {
                           model.syncPage, UIApplication.shared.applicationState == .active else { return }
                     key = code
                     replace = !model.hosts.isEmpty
-                    sheet = .enter
+                    sheet = .restored
                 }
             }.disabled(!valid).opacity(valid ? 1 : 0.45)
         }
@@ -528,6 +528,21 @@ struct VeySync: View {
                         Text(tr("Copied on this device only.", "Скопировано только на этом устройстве."))
                             .font(.footnote).foregroundColor(muted)
                     }
+                } else if mode == .restored {
+                    Label(tr("Key unlocked", "Ключ разблокирован"), systemImage: "lock.open.fill")
+                        .foregroundColor(accent)
+                    Text(tr("Download the server list and enable automatic sync?", "Скачать список серверов и включить автосинхронизацию?"))
+                    Toggle(isOn: $withSecrets) {
+                        Label(tr("Passwords and keys", "Пароли и ключи"), systemImage: "key")
+                    }.tint(accent)
+                    if withSecrets { Text(access).font(.footnote).foregroundColor(warning) }
+                    control(title(.pull), "icloud.and.arrow.down", primary: true) {
+                        if replace { confirmReplace = true } else { requestJoin() }
+                    }
+                    .alert(tr("Replace your local list?", "Заменить локальный список?"), isPresented: $confirmReplace) {
+                        Button(tr("Replace list", "Заменить список"), role: .destructive) { requestJoin() }
+                        Button(cancel, role: .cancel) {}
+                    } message: { Text(localLoss) }
                 } else {
                     entry
                 }

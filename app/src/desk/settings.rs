@@ -153,29 +153,11 @@ impl Frame<'_> {
             d.config,
             Config,
         );
-        let font = d.typography.summary();
+        if d.config == 0 {
+            self.appearance(r);
+            return;
+        }
         let data: &[(&str, &str, &str)] = match d.config {
-            0 => &[
-                (tr!("Язык"), tr!("Авто · по языку Windows"), "language"),
-                (
-                    tr!("Тема"),
-                    tr!("Цвет интерфейса"),
-                    if d.light { "light_mode" } else { "dark_mode" },
-                ),
-                (tr!("Акцент"), ACCENT_NAMES[d.accent], "palette"),
-                (
-                    tr!("Поверхности"),
-                    tr!("Фон, цвет и прозрачность"),
-                    "dock_to_right",
-                ),
-                (tr!("Терминал"), font.as_str(), "terminal"),
-                (tr!("Плотность"), tr!("Высота строк списка серверов"), "dns"),
-                (
-                    tr!("Анимации"),
-                    tr!("Плавные переходы и отклик кнопок"),
-                    "play_arrow",
-                ),
-            ],
             1 => &[
                 (
                     tr!("Список серверов"),
@@ -282,7 +264,7 @@ impl Frame<'_> {
             }
             let right = end - 21.;
             let control = rect(right - 259., cy - 20., 259., 40.);
-            let toggle = matches!((d.config, i), (0, 6) | (1, 0 | 2) | (2, 0..=3 | 5));
+            let toggle = matches!((d.config, i), (1, 0 | 2) | (2, 0..=3 | 5));
             let max = if toggle { right - 75. } else { control.x - 15. };
             let desc_visible =
                 row.h >= 55. && (max - tx > 313. || desc.chars().count() as f32 * 7. < max - tx);
@@ -297,58 +279,6 @@ impl Frame<'_> {
             }
             let switch = |a, on| self.toggle(right - 50., cy - 15., a, on);
             match (d.config, i) {
-                (0, 0) => self.language_picker(control),
-                (0, 1) => self.segments(
-                    control,
-                    &[tr!("Тёмная"), tr!("Светлая")],
-                    d.light as usize,
-                    Style,
-                ),
-                (0, 2) => {
-                    for (j, col) in Palette::accents(d.light).into_iter().enumerate() {
-                        let rr = rect(right - 256. + j as f32 * 32., cy - 14., 28., 28.);
-                        let t = if d.accent == j {
-                            self.fade(Accent(j))
-                        } else {
-                            0.
-                        };
-                        c.shape(rr, 0, 3, t, col);
-                        if d.accent == j {
-                            c.symbol("check", rr, 22., p.on)
-                        }
-                        self.bind(rr, Accent(j))
-                    }
-                }
-                (0, 3) => {
-                    self.button(
-                        rect(control.x, control.y, 127., 40.),
-                        Show(Panel::Background),
-                        tr!("Фон"),
-                        "dock_to_right",
-                        false,
-                    );
-                    self.button(
-                        rect(control.x + 132., control.y, 127., 40.),
-                        Show(Panel::Containers),
-                        tr!("Контейнеры"),
-                        "palette",
-                        false,
-                    );
-                }
-                (0, 4) => self.button(
-                    control,
-                    Show(Panel::Typography),
-                    tr!("Шрифт и интервал"),
-                    "terminal",
-                    false,
-                ),
-                (0, 5) => self.segments(
-                    control,
-                    &[tr!("Обычная"), tr!("Компактная")],
-                    d.compact as usize,
-                    Density,
-                ),
-                (0, 6) => switch(Animations, d.motion),
                 (1, 0) => switch(Sidebar, !d.collapse),
                 (1, 1) => self.segments(
                     control,
@@ -396,7 +326,7 @@ impl Frame<'_> {
             );
         }
         let note = [
-            tr!("Изменения сохраняются на этом компьютере."),
+            "",
             tr!("Ctrl + Shift + F открывает SFTP в терминале."),
             tr!("tmux должен быть установлен на сервере."),
             tr!("Ctrl + , открывает настройки. F1 показывает справку."),
@@ -412,9 +342,311 @@ impl Frame<'_> {
         );
     }
 }
+// The same palette inputs are used for each miniature and for the real workspace.
+// Persist the individual preferences so an accent or wallpaper can still be changed independently.
+const PRESET_ACCENTS: [usize; 5] = [0, 6, 1, 5, 7];
+
+pub(super) fn preset(index: usize) -> Option<(usize, background::Background)> {
+    Some((
+        *PRESET_ACCENTS.get(index)?,
+        background::Background::preset(index),
+    ))
+}
+
+impl Frame<'_> {
+    fn theme_card(&self, r: Rect, index: usize, active: bool) {
+        let (c, p, d) = (self.c, &self.p, self.d);
+        let Some((accent, bg)) = preset(index) else {
+            return;
+        };
+        let mut sample = Palette::themed(d.light, accent);
+        if let Some(seed) = bg.seed(None) {
+            containers::Containers::default().tint_palette(&mut sample, seed);
+        }
+        let act = ThemePreset(index);
+        self.bind(r, act);
+        let r = r.inset(if d.down == Some(act) { 2. } else { 0. });
+        let fill = if active {
+            p.sel
+        } else if d.hover == Some(act) {
+            p.hover
+        } else {
+            p.card
+        };
+        if active {
+            c.fill(r, 18., p.fg);
+        }
+        c.fill(r.inset(if active { 2. } else { 0. }), 16., fill);
+        let window = rect(r.x + 7., r.y + 7., r.w - 14., r.h - 40.);
+        bg.draw(c, window, 12., sample.workspace, false, d.light);
+        let side = rect(
+            window.x + 5.,
+            window.y + 5.,
+            (window.w * 0.28).round(),
+            window.h - 10.,
+        );
+        c.fill(side, 7., sample.card);
+        let unit = (side.h - 8.) / 4.;
+        for (i, ratio) in [0.74, 0.93, 0.55, 0.72].into_iter().enumerate() {
+            let y = side.y + 4. + unit * i as f32;
+            if i == 1 {
+                c.fill(
+                    rect(side.x + 3., y, side.w - 6., unit),
+                    unit / 2.,
+                    sample.fg,
+                );
+            }
+            c.fill(
+                rect(
+                    side.x + 6.,
+                    y + unit * 0.5 - 1.5,
+                    (side.w - 12.) * ratio,
+                    3.,
+                ),
+                1.5,
+                if i == 1 { sample.on } else { sample.sub },
+            );
+        }
+        let x = side.x + side.w + 4.;
+        let w = window.x + window.w - 5. - x;
+        let h = (unit * 0.85).clamp(7., 13.);
+        c.fill(rect(x, side.y, w * 0.51, h), h / 2., sample.fg);
+        c.fill(
+            rect(x + w * 0.51 + 3., side.y, w * 0.42, h),
+            h / 2.,
+            sample.high,
+        );
+        let term = rect(x, side.y + h + 3., w, side.h - h - 3.);
+        bg.terminal(c, term, 7.);
+        let line = (term.h - 6.) / 4.;
+        let color = Palette::accents(false)[accent];
+        for (i, ratio) in [0.37, 0.78, 0.59, 0.22].into_iter().enumerate() {
+            let y = term.y + 3. + line * (i as f32 + 0.5);
+            let prompt = i == 0 || i == 3;
+            c.fill(
+                rect(term.x + 6., y - 1.5, (term.w - 12.) * ratio, 3.),
+                1.5,
+                if prompt { color } else { 0x8294a8 },
+            );
+            if i == 3 {
+                c.fill(
+                    rect(term.x + 9. + (term.w - 12.) * ratio, y - 3., 4., 6.),
+                    1.,
+                    color,
+                );
+            }
+        }
+        let title = rect(r.x + 3., window.y + window.h, r.w - 6., 31.);
+        if active && r.w >= 116. {
+            c.icon_label(title, "check", bg.name(), 17., p.fg);
+        } else {
+            c.center(
+                title,
+                bg.name(),
+                Font::Heavy,
+                if active { p.fg } else { p.ink },
+            );
+        }
+    }
+
+    fn appearance(&self, r: Rect) {
+        let (c, p, d) = (self.c, &self.p, self.d);
+        let (x, y, end) = (r.x, r.y + 111., r.x + r.w);
+        let room = (r.h - 153.).min(585.);
+        let gallery = (room * 0.32).clamp(88., 162.);
+        let pitch = (room - gallery - 56.) / 4.;
+        let active = (0..PRESET_ACCENTS.len()).find(|&i| {
+            preset(i) == Some((d.accent, d.background))
+                && d.containers == containers::Containers::default()
+        });
+        self.title(
+            rect(x + 12., y, r.w - 290., 38.),
+            if active.is_some() {
+                tr!("Темы")
+            } else {
+                tr!("Своя тема")
+            },
+        );
+        self.segments(
+            rect(end - 257., y, 257., 38.),
+            &[tr!("Тёмная"), tr!("Светлая")],
+            d.light as usize,
+            Style,
+        );
+        let step = (r.w + 7.) / PRESET_ACCENTS.len() as f32;
+        for i in 0..PRESET_ACCENTS.len() {
+            self.theme_card(
+                rect(x + i as f32 * step, y + 46., step - 7., gallery),
+                i,
+                active == Some(i),
+            );
+        }
+
+        let top = y + gallery + 56.;
+        let row = |index: usize| {
+            let area = rect(x, top + index as f32 * pitch, r.w, pitch - 4.);
+            c.stacked(
+                area,
+                if index == 0 { 22. } else { 7. },
+                if index == 3 { 22. } else { 7. },
+                p.card,
+            );
+            area.y + area.h * 0.5
+        };
+        let left = x + 16.;
+        let right = end - 14.;
+        let control = right - 255.;
+        let label = |cy, width, title: &str, detail: &str| {
+            let two = pitch >= 56. && width >= 176. && !detail.is_empty();
+            c.label(
+                rect(left, cy - if two { 23. } else { 12. }, width, 24.),
+                title,
+                Font::Label,
+                p.ink,
+            );
+            if two {
+                self.small(rect(left, cy, width, 22.), detail);
+            }
+        };
+        let cy = row(0);
+        let stride = ((control - left - 8.) / 8.).min(37.);
+        let start = if r.w >= 694. {
+            let swatches = control - stride * 8. - 16.;
+            label(cy, swatches - left, tr!("Акцент"), ACCENT_NAMES[d.accent]);
+            swatches
+        } else {
+            left
+        };
+        for (j, col) in Palette::accents(d.light).into_iter().enumerate() {
+            let act = Accent(j);
+            let target = rect(start + j as f32 * stride, cy - stride / 2., stride, stride);
+            let swatch = target.inset(if d.hover == Some(act) { 1. } else { 3. });
+            c.shape(
+                swatch,
+                0,
+                3,
+                if d.accent == j { self.fade(act) } else { 0. },
+                col,
+            );
+            if d.accent == j {
+                c.symbol("check", swatch, 20., p.on);
+            }
+            self.bind(target, act);
+        }
+        let button = |x, y, w, act, title: &str, icon| {
+            self.button(rect(x, y - 18., w, 36.), act, title, icon, false)
+        };
+        let bg_width = if veyra_i18n::english() { 135. } else { 97. };
+        button(
+            control,
+            cy,
+            bg_width,
+            Show(Panel::Background),
+            tr!("Фон"),
+            "dock_to_right",
+        );
+        button(
+            control + bg_width + 5.,
+            cy,
+            250. - bg_width,
+            Show(Panel::Containers),
+            tr!("Поверхности"),
+            "palette",
+        );
+
+        let cy = row(1);
+        let size_x = control - 138.;
+        label(
+            cy,
+            size_x - left,
+            if size_x - left > 150. {
+                tr!("Шрифт терминала")
+            } else {
+                tr!("Шрифт")
+            },
+            &d.typography.summary(),
+        );
+        for (dx, step, text) in [(0., -1, "−"), (86., 1, "+")] {
+            let act = FontSize(step);
+            if d.typography.change(act) != d.typography {
+                button(size_x + dx, cy, 37., act, text, "");
+            } else {
+                c.center(
+                    rect(size_x + dx, cy - 18., 37., 36.),
+                    text,
+                    Font::Heavy,
+                    p.sub,
+                );
+            }
+        }
+        c.center(
+            rect(size_x + 37., cy - 18., 49., 36.),
+            &d.typography.size.to_string(),
+            Font::Label,
+            p.fg,
+        );
+        button(
+            control,
+            cy,
+            255.,
+            Show(Panel::Typography),
+            tr!("Шрифт и интервал"),
+            "terminal",
+        );
+
+        let cy = row(2);
+        label(
+            cy,
+            control - left,
+            tr!("Плотность"),
+            tr!("Высота строк списка серверов"),
+        );
+        self.segments(
+            rect(control, cy - 18., 255., 36.),
+            &[tr!("Обычная"), tr!("Компактная")],
+            d.compact as usize,
+            Density,
+        );
+        let cy = row(3);
+        label(
+            cy,
+            control - left,
+            tr!("Язык"),
+            tr!("Авто · по языку Windows"),
+        );
+        self.language_picker(rect(control, cy - 18., 255., 36.));
+        self.toggle(left, top + 4. * pitch + 6., Animations, d.motion);
+        self.text(
+            rect(left + 62., top + 4. * pitch, r.w - 340., 40.),
+            tr!("Анимации"),
+        );
+        self.text_button(
+            rect(end - 257., top + 4. * pitch, 257., 36.),
+            Privacy,
+            tr!("Политика конфиденциальности"),
+            "link",
+        );
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn theme_presets_fit_existing_preferences() {
+        let d = Desk::new();
+        assert!(preset(0) == Some((d.accent, d.background)));
+        assert!(preset(PRESET_ACCENTS.len()).is_none());
+        for i in 0..PRESET_ACCENTS.len() {
+            let (accent, bg) = preset(i).unwrap();
+            assert!(accent < ACCENT_NAMES.len());
+            assert_eq!(bg.seed(None).is_some(), i != 0);
+            let restored: background::Background =
+                serde_json::from_slice(&serde_json::to_vec(&bg).unwrap()).unwrap();
+            assert!(restored.validated() == bg);
+        }
+    }
+
     #[test]
     fn optional_views_are_collapsed_by_default_and_persist() {
         let mut c: Custom = serde_json::from_str(r#"{"sidebar":1}"#).unwrap();

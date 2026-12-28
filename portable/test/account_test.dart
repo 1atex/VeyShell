@@ -40,4 +40,29 @@ void main() {
     expect(account.email, isEmpty);
     expect(account.pending, isFalse);
   });
+  testWidgets('pending polls do not grant access and sessions expire', (
+    tester,
+  ) async {
+    var polls = 0;
+    final account = GoogleAccount(
+      post: (path, args) async {
+        if (path == 'start') return {'id': 'a' * 43, 'secret': 'b' * 43};
+        if (args['secret'] != 'b' * 43) throw StateError('wrong secret');
+        if (++polls == 1) return {};
+        return {'token': 'c' * 43, 'box': '', 'email': 'test@example.invalid'};
+      },
+      launch: (_) async => true,
+    );
+    final login = account.start();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 2500));
+    expect(account.pending, isTrue);
+    expect(account.email, isEmpty);
+    await tester.pump(const Duration(milliseconds: 2500));
+    await login;
+    expect(account.email, 'test@example.invalid');
+    await tester.pump(const Duration(minutes: 15));
+    expect(account.email, isEmpty);
+    expect(account.error, 'expired');
+  });
 }

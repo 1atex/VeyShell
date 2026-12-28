@@ -228,6 +228,7 @@ impl Workspace {
         if self.desk.panel == Some(Panel::Archive) && !matches!(a, Journal(_)) {
             self.alerts.close_archive();
         }
+        let editing_font = self.desk.panel == Some(Panel::Typography);
         let welcome = self.desk.panel == Some(Panel::Welcome);
         self.desk.panel = None;
         if self.desk.motion && a != Animations {
@@ -644,6 +645,14 @@ impl Workspace {
             Assign(i, j) => d.custom.keys[i] = j,
             ResetKeys => d.custom.keys = settings::Custom::default().keys,
             Accent(i) => d.accent = i,
+            ThemePreset(i) => {
+                if let Some((accent, background)) = settings::preset(i) {
+                    d.accent = accent;
+                    d.background = background;
+                    d.containers = containers::Containers::default();
+                    self.canvas.clear_wallpaper();
+                }
+            }
             SurfaceColor(_)
             | SurfaceMode(_)
             | SurfaceTint(_)
@@ -652,7 +661,9 @@ impl Workspace {
             | SurfaceBlur(_)
             | SurfaceReset
             | SurfaceHex => d.set_containers(a),
-            FontFace(_) | FontSpacing(_) | FontSize(_) | FontReset => self.typography_command(a),
+            FontFace(_) | FontSpacing(_) | FontSize(_) | FontReset => {
+                self.typography_command(a, editing_font)
+            }
             BackTone(_) | BackArea(_) | BackLevel(_) | BackPick | BackReuse | BackRemove => {
                 self.background_command(a)
             }
@@ -722,6 +733,7 @@ impl Workspace {
                 | Assign(..)
                 | ResetKeys
                 | Accent(_)
+                | ThemePreset(_)
                 | SurfaceColor(_)
                 | SurfaceMode(_)
                 | SurfaceTint(_)

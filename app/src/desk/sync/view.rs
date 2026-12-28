@@ -39,6 +39,18 @@ impl Workspace {
         }
     }
     pub(crate) fn check_code(&mut self) {
+        if self
+            .desk
+            .vault
+            .session
+            .as_ref()
+            .is_some_and(google::Session::expired)
+        {
+            self.desk.vault.session = None;
+            if self.desk.panel == Some(Panel::Sync) {
+                self.redraw();
+            }
+        }
         if self.desk.vault.code.as_ref().is_some_and(|q| {
             Instant::now() >= q.until
                 || self.desk.panel != Some(Panel::Sync)
@@ -49,6 +61,70 @@ impl Workspace {
     }
 }
 impl Frame<'_> {
+    fn account_row(&self, x: f32, y: f32, version: Option<u64>) {
+        use Command::*;
+        let (c, p, v) = (self.c, &self.p, &self.d.vault);
+        let row = rect(x, y, 488., 68.);
+        c.fill(row, 18., p.warm);
+        if let Some(session) = v.session.as_ref().filter(|s| !s.expired()) {
+            let backup = session.has_backup();
+            let title = if backup {
+                tr!("Копия ключа сохранена")
+            } else if version.unwrap_or(0) == 0 {
+                tr!("Сначала создайте хранилище")
+            } else {
+                tr!("Копии ключа пока нет")
+            };
+            let action = match (backup, version) {
+                (true, None) => Some((GoogleRestore, tr!("Восстановить"))),
+                (true, Some(_)) => Some((GoogleRemove, tr!("Удалить копию"))),
+                (false, Some(r)) if r > 0 => Some((GoogleSave, tr!("Сохранить ключ"))),
+                _ => None,
+            };
+            let width = if action.is_some() { 226. } else { 360. };
+            c.label(
+                rect(x + 16., y + 9., width, 25.),
+                &session.email,
+                Font::Heavy,
+                p.ink,
+            );
+            self.small(rect(x + 16., y + 34., width, 22.), title);
+            if let Some((op, text)) = action {
+                self.button(
+                    rect(x + 246., y + 15., 146., 38.),
+                    Cloud(op),
+                    text,
+                    "",
+                    op == GoogleRestore,
+                );
+            }
+            self.text_button(
+                rect(x + 395., y + 15., 85., 38.),
+                Cloud(GoogleLogout),
+                tr!("Выйти"),
+                "",
+            );
+        } else {
+            c.label(
+                rect(x + 16., y + 9., 276., 25.),
+                tr!("Аккаунт Google"),
+                Font::Heavy,
+                p.ink,
+            );
+            self.small(
+                rect(x + 16., y + 34., 276., 22.),
+                tr!("Зашифрованная копия ключа"),
+            );
+            self.button(
+                rect(x + 294., y + 13., 181., 42.),
+                Cloud(GoogleLogin),
+                tr!("Войти в браузере"),
+                "link",
+                false,
+            );
+        }
+    }
+
     pub(in crate::desk) fn sync_panel(&self) {
         use Command::*;
         let (p, d, c) = (&self.p, self.d, self.c);
@@ -61,7 +137,7 @@ impl Frame<'_> {
         } else if v.manage {
             368.
         } else {
-            410.
+            512.
         };
         let (x, y) = (
             ((d.width - 532.) / 2.).round(),
@@ -209,16 +285,17 @@ impl Frame<'_> {
             );
             return;
         }
+        self.account_row(left, y + 158., version);
         for (dy, label, desc, on, op) in [
             (
-                162.,
+                232.,
                 tr!("Автосинхронизация"),
                 tr!("Каждые 30 секунд, пока VeyShell открыт"),
                 v.auto,
                 ToggleAuto,
             ),
             (
-                226.,
+                296.,
                 tr!("Пароли и ключи SSH"),
                 tr!("Включая сохранённые парольные фразы"),
                 v.secrets,
@@ -229,7 +306,7 @@ impl Frame<'_> {
             let a = Cloud(op);
             c.fill(
                 r,
-                if dy < 200. { 18. } else { 14. },
+                if dy < 280. { 18. } else { 14. },
                 if d.hover == Some(a) { p.hover } else { p.high },
             );
             self.bind(r, a);
@@ -248,22 +325,32 @@ impl Frame<'_> {
             Some(_) => (ShowCode, tr!("Подключить телефон по QR-коду"), "link"),
         };
         self.button(
-            rect(left, y + 302., 488., 46.),
+            rect(left, y + 364., 488., 46.),
             Cloud(action),
             label,
             icon,
             true,
         );
+        c.center(
+            rect(left, y + 459., 488., 31.),
+            if v.session.as_ref().is_some_and(|s| !s.expired()) {
+                tr!("Выход из Google не отключает синхронизацию.")
+            } else {
+                tr!("Для синхронизации по QR-коду аккаунт не нужен.")
+            },
+            Font::Caption,
+            p.sub,
+        );
         if linked {
             self.text_button(
-                rect(left, y + 354., 488., 38.),
+                rect(left, y + 416., 488., 38.),
                 Cloud(Manage),
                 tr!("Управление и ручной обмен"),
                 "settings",
             );
         } else {
             self.text_button(
-                rect(left, y + 354., 488., 38.),
+                rect(left, y + 416., 488., 38.),
                 Cloud(LinkDevice),
                 tr!("Подключить по ключу"),
                 "key",

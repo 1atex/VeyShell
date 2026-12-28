@@ -60,7 +60,7 @@ class AppearancePage extends StatelessWidget {
             heading(Icons.palette_outlined, t('Interface', 'Интерфейс')),
             _Options(
               count: 3,
-              minWidth: 88,
+              minWidth: 78,
               children: [
                 for (final (mode, icon, name) in [
                   (
@@ -88,7 +88,7 @@ class AppearancePage extends StatelessWidget {
             const SizedBox(height: 20),
             _Options(
               count: 3,
-              minWidth: 88,
+              minWidth: 78,
               children: [
                 for (final (id, label) in [
                   ('mint', t('Mint', 'Мята')),

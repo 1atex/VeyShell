@@ -122,8 +122,13 @@ impl Palette {
         CURRENT.get()
     }
     fn new(d: &Desk) -> Self {
-        let mut p = Self::standard(d.light, d.accent);
-        if d.accent >= 6 {
+        let mut p = Self::themed(d.light, d.accent);
+        d.containers.apply(&mut p, d);
+        p
+    }
+    pub(super) fn themed(light: bool, accent: usize) -> Self {
+        let mut p = Self::standard(light, accent);
+        if accent >= 6 {
             for color in [
                 &mut p.base,
                 &mut p.workspace,
@@ -135,7 +140,6 @@ impl Palette {
                 *color = mix(*color, p.sel, 0.22);
             }
         }
-        d.containers.apply(&mut p, d);
         p
     }
     fn standard(light: bool, i: usize) -> Self {

@@ -16,6 +16,11 @@ use zeroize::Zeroizing;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Command {
     Open,
+    GoogleLogin,
+    GoogleLogout,
+    GoogleSave,
+    GoogleRestore,
+    GoogleRemove,
     Details,
     Manage,
     ToggleAuto,
@@ -95,7 +100,9 @@ fn review(
     )
 }
 
+mod account;
 mod auto;
+mod google;
 mod view;
 use crate::auth::sync_secrets;
 pub(crate) use auto::{QR_TIMER, Runtime, TIMER};
@@ -107,6 +114,7 @@ pub(super) struct View {
     secrets: bool,
     manage: bool,
     code: Option<Code>,
+    session: Option<google::Session>,
 }
 impl Default for View {
     fn default() -> Self {
@@ -116,10 +124,19 @@ impl Default for View {
             secrets: false,
             manage: false,
             code: None,
+            session: None,
         }
     }
 }
 impl View {
+    fn reset(&mut self) {
+        let session = self.session.take().filter(|s| !s.expired());
+        *self = Self {
+            session,
+            ..Self::default()
+        };
+    }
+
     fn refresh(&mut self, link: Option<&Link>) -> Result<(), String> {
         self.current = link.map(Link::identity).transpose()?;
         if let Some(l) = link {
@@ -156,9 +173,19 @@ impl Workspace {
             return;
         }
         if op == Command::Open {
-            self.desk.vault = Default::default();
+            self.desk.vault.reset();
             if let Err(e) = Store::snapshot().and_then(|l| self.desk.vault.refresh(l.as_ref())) {
                 native::dialog(self.hwnd, &e, MB_ICONWARNING);
+            }
+            return;
+        }
+        // Signing in may take several minutes. Do not lock the vault while the browser is open.
+        if matches!(
+            op,
+            Command::GoogleLogin | Command::GoogleLogout | Command::GoogleRemove
+        ) {
+            if let Err(message) = self.desk.vault.account_action(self.hwnd, op) {
+                native::dialog(self.hwnd, &message, MB_ICONWARNING);
             }
             return;
         }
@@ -173,7 +200,7 @@ impl Workspace {
             let result = self.change_vault(op, &store, link);
             let next = store.read()?;
             if old.is_some() && next.is_none() {
-                self.desk.vault = Default::default();
+                self.desk.vault.reset();
             }
             self.desk.vault.refresh(next.as_ref())?;
             if old != next.as_ref().map(|l| (l.auto, l.secrets))
@@ -277,7 +304,15 @@ impl Workspace {
             }
             return Ok(None);
         }
-        if matches!(op, Pull | LinkDevice) && busy {
+        if op == GoogleSave {
+            let l = link
+                .as_ref()
+                .filter(|l| l.revision > 0)
+                .ok_or_else(conflict)?;
+            ui.back_up_key(hwnd, &l.key)?;
+            return Ok(None);
+        }
+        if matches!(op, Pull | LinkDevice | GoogleRestore) && busy {
             return Err(tr!("Сначала завершите подключения и фоновые операции.").into());
         }
         let fresh = |key| Link {
@@ -307,6 +342,13 @@ impl Workspace {
                 self.send_profiles(store, link, preview.upload, 0)?;
                 return Ok(None);
             }
+            (GoogleRestore, None) => {
+                let Some(key) = ui.restore_key(hwnd)? else {
+                    return Ok(None);
+                };
+                sync_api::vault_id(&key)?;
+                (fresh(key), true)
+            }
             (LinkDevice, None) => {
                 let Some(key) = native::recovery_key(
                     hwnd,
@@ -320,7 +362,7 @@ impl Workspace {
                 sync_api::vault_id(&key)?;
                 (fresh(key), true)
             }
-            (Create | LinkDevice, Some(_)) | (_, None) => return Err(conflict()),
+            (Create | LinkDevice | GoogleRestore, Some(_)) | (_, None) => return Err(conflict()),
             (_, Some(link)) => (link, false),
         };
         match op {
@@ -380,7 +422,7 @@ impl Workspace {
                 }
                 return Ok(None);
             }
-            Pull | Push | LinkDevice => {}
+            Pull | Push | LinkDevice | GoogleRestore => {}
             _ => return Err(conflict()),
         }
         let (version, cloud, secrets) = if op == Push && link.revision == 0 {

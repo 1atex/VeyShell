@@ -15,7 +15,7 @@ const NORMAL: u8 = 16;
 #[serde(default)]
 pub(crate) struct Typography {
     pub(super) face: usize,
-    size: u8,
+    pub(super) size: u8,
     pub(super) spacing: usize,
 }
 
@@ -112,8 +112,10 @@ impl Workspace {
         }
     }
 
-    pub(super) fn typography_command(&mut self, a: Act) {
-        self.desk.panel = Some(Panel::Typography);
+    pub(super) fn typography_command(&mut self, a: Act, editing_font: bool) {
+        if editing_font {
+            self.desk.panel = Some(Panel::Typography);
+        }
         self.change_typography(a);
     }
 

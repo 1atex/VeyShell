@@ -10,6 +10,7 @@ import 'package:veyshell/main.dart';
 import 'package:veyshell/models.dart';
 import 'package:veyshell/ssh.dart';
 import 'package:veyshell/ui/workspace.dart';
+import 'package:xterm/xterm.dart' show TerminalView;
 import 'package:veyshell/ui/style.dart';
 
 const hosts = [
@@ -173,7 +174,7 @@ void main() {
       await tap(find.text('Appearance'));
       await tap(find.text('Rose'));
       expect(book.palette, 'rose');
-      await tester.ensureVisible(find.text('Interface'));
+      await tester.drag(find.text('Rose'), const Offset(0, 280));
       await tester.pumpAndSettle();
       await snapshot(tester, 'appearance');
       await tap(find.text('Compact lists'));
@@ -376,6 +377,10 @@ void main() {
       MaterialApp(
         debugShowCheckedModeBanner: false,
         theme: veyTheme(true),
+        builder: (_, child) => DisplayScope(
+          options: (compact: true, terminalFont: 16, terminalPalette: 'solar'),
+          child: child!,
+        ),
         home: Scaffold(
           body: Workspace(
             session: session,
@@ -388,6 +393,9 @@ void main() {
       ),
     );
     expect(find.text('Esc'), findsOneWidget);
+    final terminal = tester.widget<TerminalView>(find.byType(TerminalView));
+    expect(terminal.textStyle.fontSize, 16);
+    expect(terminal.theme.background, const Color(0xff002b36));
     await snapshot(tester, 'terminal');
     tester.view.physicalSize = const Size(1024, 680);
     await tester.pumpAndSettle();

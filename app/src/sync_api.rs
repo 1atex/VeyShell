@@ -391,6 +391,42 @@ fn exchange(keys: &Keys, call: Request<'_>) -> Result<(u64, Vec<u8>), String> {
         Request::Delete(_) => (w!("DELETE"), None, 204),
     };
     let started = Instant::now();
+    let (req, _conn, _session, status) = send(
+        method,
+        &format!("/sync/v1/vault/{}", keys.id),
+        headers,
+        body,
+    )?;
+    match status {
+        401 | 404 => return Err(tr!("Хранилище не найдено. Проверьте ключ.").into()),
+        412 => return Err(conflict()),
+        413 => return Err(too_large()),
+        429 => {
+            return Err(
+                tr!("Достигнут лимит создания хранилищ. Повторите отправку через час.").into(),
+            );
+        }
+        _ if status != want => return Err(offline()),
+        204 => return Ok((0, Vec::new())),
+        _ => {}
+    }
+    let revision = req.revision()?;
+    if let Request::Put(expected, _) = call {
+        return if revision == expected + 1 {
+            Ok((revision, Vec::new()))
+        } else {
+            Err(conflict())
+        };
+    }
+    read_response(&req, started, MAX_BLOB).map(|blob| (revision, blob))
+}
+
+fn send(
+    method: windows::core::PCWSTR,
+    path: &str,
+    headers: Zeroizing<Vec<u16>>,
+    body: Option<&[u8]>,
+) -> Result<(Handle, Handle, Handle, u32), String> {
     let fail = |_: windows::core::Error| offline();
     // Synchronous handles stay on the worker. WinHTTP validates the certificate
     // and hostname. Never follow redirects, forward credentials, or reuse cookies.
@@ -418,7 +454,7 @@ fn exchange(keys: &Keys, call: Request<'_>) -> Result<(u64, Vec<u8>), String> {
         })
         .map_err(fail)?;
         let conn = Handle::new(WinHttpConnect(session.0, w!("veyshell.tech"), 443, 0))?;
-        let path = HSTRING::from(format!("/sync/v1/vault/{}", keys.id));
+        let path = HSTRING::from(path);
         let req = Handle::new(WinHttpOpenRequest(
             conn.0,
             method,
@@ -458,30 +494,15 @@ fn exchange(keys: &Keys, call: Request<'_>) -> Result<(u64, Vec<u8>), String> {
             null_mut(),
         )
         .map_err(fail)?;
-        match status {
-            401 | 404 => return Err(tr!("Хранилище не найдено. Проверьте ключ.").into()),
-            412 => return Err(conflict()),
-            413 => return Err(too_large()),
-            429 => {
-                return Err(tr!(
-                    "Достигнут лимит создания хранилищ. Повторите отправку через час."
-                )
-                .into());
-            }
-            _ if status != want => return Err(offline()),
-            204 => return Ok((0, Vec::new())),
-            _ => {}
-        }
-        let revision = req.revision()?;
-        if let Request::Put(expected, _) = call {
-            return if revision == expected + 1 {
-                Ok((revision, Vec::new()))
-            } else {
-                Err(conflict())
-            };
-        }
+        Ok((req, conn, session, status))
+    }
+}
+
+fn read_response(req: &Handle, started: Instant, limit: usize) -> Result<Vec<u8>, String> {
+    let fail = |_: windows::core::Error| offline();
+    unsafe {
         let mut blob = Vec::new();
-        let mut chunk = [0u8; 8192];
+        let mut chunk = Zeroizing::new([0u8; 8192]);
         loop {
             if started.elapsed().as_secs() >= 35 {
                 return Err(offline());
@@ -490,14 +511,38 @@ fn exchange(keys: &Keys, call: Request<'_>) -> Result<(u64, Vec<u8>), String> {
             WinHttpReadData(req.0, chunk.as_mut_ptr().cast(), chunk.len() as u32, &mut n)
                 .map_err(fail)?;
             if n == 0 {
-                return Ok((revision, blob));
+                return Ok(blob);
             }
-            if blob.len() + n as usize > MAX_BLOB {
+            if blob.len() + n as usize > limit {
                 return Err(too_large());
             }
             blob.extend_from_slice(&chunk[..n as usize]);
         }
     }
+}
+
+pub(crate) fn account_request(
+    action: &str,
+    body: &[u8],
+) -> Result<(u32, Zeroizing<Vec<u8>>), String> {
+    let started = Instant::now();
+    let headers = Zeroizing::new(
+        "Content-Type: application/json\r\nCache-Control: no-store\r\n"
+            .encode_utf16()
+            .collect(),
+    );
+    let (req, _conn, _session, status) = send(
+        w!("POST"),
+        &format!("/account/{action}"),
+        headers,
+        Some(body),
+    )?;
+    let data = if status == 200 {
+        read_response(&req, started, 4096)?
+    } else {
+        Vec::new()
+    };
+    Ok((status, Zeroizing::new(data)))
 }
 
 #[cfg(test)]

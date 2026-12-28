@@ -270,11 +270,16 @@ impl<'a> View<'a> {
         true
     }
 
-    fn heading(&self, c: &Canvas, style: MESSAGEBOX_STYLE, p: &Palette, recovery: bool) {
+    fn heading(&self, c: &Canvas, style: MESSAGEBOX_STYLE, p: &Palette, mode: &Mode<'_>) {
         let (icon, title, tint) = match style & MB_ICONMASK {
             MB_ICONERROR => ("error", tr!("Ошибка"), p.error),
             MB_ICONWARNING => ("error", tr!("Внимание"), p.amber),
-            MB_ICONQUESTION if recovery => ("key", tr!("Ключ восстановления"), p.fg),
+            MB_ICONQUESTION if matches!(mode, Mode::Passphrase) => {
+                ("key", tr!("Парольная фраза VeyShell"), p.fg)
+            }
+            MB_ICONQUESTION if matches!(mode, Mode::Recovery) => {
+                ("key", tr!("Ключ восстановления"), p.fg)
+            }
             MB_ICONQUESTION if self.input.is_some() => ("key", tr!("Вход по SSH"), p.fg),
             MB_ICONQUESTION => ("help", tr!("Подтверждение"), p.fg),
             _ => ("notifications", tr!("Уведомление"), p.fg),
@@ -396,13 +401,13 @@ impl<'a> View<'a> {
         style: MESSAGEBOX_STYLE,
         p: &Palette,
         buttons: &[Button],
-        recovery: bool,
+        mode: &Mode<'_>,
     ) -> Result<()> {
         let px = |v: f32| (v * self.dpi as f32 / 96.).round() as u32;
         c.begin(px(self.width), px(self.height), self.dpi, p.dialog_edge())?;
         let area = rect(0., 0., self.width, self.height);
         c.fill(area.inset(1.), RADIUS - 1., p.card);
-        self.heading(c, style, p, recovery);
+        self.heading(c, style, p, mode);
         self.message(c, p);
         let focused = unsafe { GetFocus() };
         if let Some(input) = self.input {

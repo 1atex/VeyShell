@@ -12,11 +12,12 @@ use windows::Win32::UI::WindowsAndMessaging::MB_ICONWARNING;
 
 const CACHE: &str = "wallpaper.bgra";
 const SOURCE_LIMIT: u64 = 16 * 1024 * 1024;
-static TONES: veyra_i18n::Pair<[(&str, u32, u32); 4]> = veyra_i18n::pair!([
+static TONES: veyra_i18n::Pair<[(&str, u32, u32); 5]> = veyra_i18n::pair!([
     ("Стандарт", INK, 0xf1f0eb),
     ("Полночь", 0x071831, 0xdbe7f8),
     ("Хвоя", 0x06221c, 0xd8eee1),
     ("Уголь", 0x060607, 0xe3e1dd),
+    ("Закат", 0x2d1616, 0xffe6d9),
 ]);
 
 #[derive(Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -29,6 +30,19 @@ pub(crate) struct Background {
 }
 
 impl Background {
+    pub(super) fn preset(tone: usize) -> Self {
+        Self {
+            tone,
+            level: usize::from(tone != 0),
+            ..Self::default()
+        }
+        .validated()
+    }
+
+    pub(super) fn name(self) -> &'static str {
+        TONES[self.tone].0
+    }
+
     pub(super) fn validated(self) -> Self {
         if self.tone >= TONES.len() || self.area > 2 || self.level > 2 {
             return Self::default();
@@ -76,7 +90,7 @@ impl Background {
         if self.photo.is_some() {
             return photo;
         }
-        Some([0, 0x598ac6, 0x4ea386, 0x777777][self.tone])
+        Some([0, 0x598ac6, 0x4ea386, 0x777777, 0xd37e61][self.tone])
     }
 
     pub(super) fn draw(
@@ -341,7 +355,8 @@ impl Frame<'_> {
             );
         }
         for (i, (name, dark, pale)) in TONES.into_iter().enumerate() {
-            let r = rect(x + i as f32 * 129., y + 213., 125., 45.);
+            let pitch = 516. / TONES.len() as f32;
+            let r = rect(x + i as f32 * pitch, y + 213., pitch - 4., 45.);
             let active = b.photo.is_none() && b.tone == i;
             let act = BackTone(i);
             c.fill(
@@ -355,7 +370,7 @@ impl Frame<'_> {
                     p.high
                 },
             );
-            let sample = rect(r.x + 9., r.y + 10., 25., 25.);
+            let sample = rect(r.x + 7., r.y + 12., 21., 21.);
             c.fill(sample, 12.5, if d.light { pale } else { dark });
             if active {
                 c.symbol(
@@ -366,7 +381,7 @@ impl Frame<'_> {
                 );
             }
             c.label(
-                rect(r.x + 40., r.y, 82., r.h),
+                rect(r.x + 33., r.y, r.w - 36., r.h),
                 name,
                 Font::Heavy,
                 if active { p.fg } else { p.ink },

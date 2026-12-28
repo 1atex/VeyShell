@@ -187,6 +187,7 @@ pub enum Act {
     Language(usize),
     HostDetails,
     Accent(usize),
+    ThemePreset(usize),
     SurfaceMode(usize),
     SurfaceTint(usize),
     SurfaceLight(usize),
