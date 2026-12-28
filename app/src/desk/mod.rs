@@ -20,6 +20,7 @@ mod arrange;
 pub(crate) mod changes;
 mod components;
 mod containers;
+mod upload;
 pub(crate) use components::{Palette, mix};
 mod connect;
 mod dock;
@@ -89,6 +90,7 @@ pub enum Panel {
     SshRoute,
     FileMenu(usize, u16, u16),
     BookMenu(arrange::Node, u16, u16),
+    UploadAccess(arrange::Node),
     Sort,
     Badges,
     Toolbox,
@@ -123,7 +125,7 @@ pub enum Act {
     CheckRelease,
     LocalRelease,
     StartupRelease,
-    ShareFirstLaunch,
+    ToggleLaunchCount,
     SshRoute(access_route::Action),
     SortBy(folders::Sort),
     Arrange(arrange::Action),
@@ -156,6 +158,7 @@ pub enum Act {
     CopyGroupMcp(usize),
     RevokeGroupMcp(usize),
     CopyMcp(usize),
+    SetUpload(arrange::Node, upload::Level),
     RevokeMcp(usize),
     McpSite,
     PickSite(usize),
@@ -300,6 +303,7 @@ pub struct Desk {
     vault: sync::View,
     startup_updates: bool,
     first_launch: bool,
+    count_launch: bool,
     ssh_route: Option<Box<access_route::Editor>>,
     badges: badges::Picker,
     countries: badges::Countries,
@@ -315,6 +319,7 @@ pub struct Desk {
     hardware_path: Option<std::path::PathBuf>,
     pub selected: usize,
     server_mcp: bool,
+    upload_access: crate::auth::mcp::UploadPolicy,
     scope: usize,
     pins: std::collections::BTreeSet<usize>,
     environments: std::collections::BTreeMap<usize, marks::Environment>,
@@ -368,6 +373,7 @@ impl Desk {
             vault: Default::default(),
             startup_updates: maintenance::startup_enabled(),
             first_launch: false,
+            count_launch: true,
             badges: Default::default(),
             countries: Default::default(),
             panel: None,
@@ -381,6 +387,7 @@ impl Desk {
             hardware_path: None,
             selected: 0,
             server_mcp: false,
+            upload_access: Default::default(),
             scope: 0,
             pins: Default::default(),
             environments: Default::default(),

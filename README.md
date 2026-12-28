@@ -105,6 +105,10 @@ The local MCP server runs over stdio on Windows. A grant lets an agent run comma
 3. Ask the agent to call `server_info` and verify the host. On a Unix host, use `ssh_exec` with `id -un` to check the remote account.
 4. For a group, start with `group_info` and specify the target IDs for each command or SFTP upload. Check each result separately.
 
+Right-click a bound host or group and open **MCP upload access**. The default asks before each transfer. Block uploads entirely, or select a local build folder to allow unattended uploads from that folder and its subfolders only. Use a dedicated output folder without credentials. Other local paths and links are blocked in folder mode. Each host and group binding has its own setting. This controls only `sftp_upload`. It does not restrict remote shell commands.
+
+Check `sftp_upload.mode` in `server_info` or `group_info`. For `ssh_exec`, a lost connection or timeout after dispatch can yield `status: "unknown"`. Check the remote state before retrying. Group results count `succeeded`, `failed` and `unknown` separately. An unknown result sets `isError`.
+
 Choose **Revoke MCP access** when finished.
 
 ## Benchmarks
@@ -181,7 +185,7 @@ Every push and pull request runs formatting checks, Clippy, tests and a Windows 
 - **VeyShell-Windows-x64-unsigned** includes a portable ZIP, an NSIS installer and SHA-256 checksums.
 - **X11-sources** contains the matching Cygwin/X source packages.
 
-Starting with 2.5.4, the welcome screen offers **Count launch** once for a new profile. Confirming sends one empty HTTPS request with the release version to veyshell.tech. It is off by default. There is no device ID, account, server address or session data in the event. Skipping it has no effect on the app. [Privacy details](https://veyshell.tech/en/privacy/#counts)
+In 2.6.2, a new Windows profile shows a checked **Count this first launch anonymously** box. Uncheck it (or press Space) to opt out. Continuing with SSH, import, restore or sync sends one empty HTTPS request with the release version to veyshell.tech if checked. Dismissing the screen sends nothing. Existing profiles, upgrades and packaged Store builds do not send this event. No device ID, account, server address or session data is included. [Privacy details](https://veyshell.tech/en/privacy/#counts)
 
 CI builds are unsigned. The installer and executables in [GitHub Releases](https://github.com/1atex/VeyShell/releases/latest) use a self-signed certificate. Windows may show an untrusted publisher warning. See the release notes for checksums and update instructions.
 

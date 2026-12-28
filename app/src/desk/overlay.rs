@@ -260,6 +260,7 @@ impl Frame<'_> {
         let title = match panel {
             Panel::Containers => return self.containers_panel(),
             Panel::Fleet => return self.fleet_panel(),
+            Panel::UploadAccess(node) => return self.upload_panel(node),
             Panel::KeyPicker(i) => return self.key_picker(i),
             Panel::SshRoute | Panel::FileMenu(..) | Panel::BookMenu(..) => unreachable!(),
             Panel::Typography => return self.typography_panel(),
@@ -368,6 +369,7 @@ impl Frame<'_> {
             | Panel::Archive
             | Panel::SshRoute
             | Panel::FileMenu(..)
+            | Panel::UploadAccess(_)
             | Panel::BookMenu(..) => {
                 unreachable!()
             }

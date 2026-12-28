@@ -62,7 +62,7 @@ impl Node {
             _ => None,
         }
     }
-    fn label(self, d: &Desk) -> Option<&str> {
+    pub(super) fn label(self, d: &Desk) -> Option<&str> {
         match self {
             Server(i) => d.saved.get(i).map(|h| h.name.as_str()),
             Folder(i) => d.directory.folder(i).map(|p| split(p).1),
@@ -402,6 +402,11 @@ impl Frame<'_> {
             items.push((External(Some(i)), "conversion_path", external::LABEL));
             items.push((CopyMcp(i), "content_copy", tr!("Скопировать MCP")));
             if d.server_mcp {
+                items.push((
+                    Show(Panel::UploadAccess(node)),
+                    "folder",
+                    tr!("Доступ SFTP для MCP"),
+                ));
                 items.push((RevokeMcp(i), "link", tr!("Отозвать доступ MCP")));
             }
         }
@@ -412,6 +417,11 @@ impl Frame<'_> {
                 tr!("Скопировать MCP группы"),
             ));
             if d.server_mcp {
+                items.push((
+                    Show(Panel::UploadAccess(node)),
+                    "folder",
+                    tr!("Доступ SFTP для MCP"),
+                ));
                 items.push((RevokeGroupMcp(i), "link", tr!("Отозвать MCP группы")));
             }
             items.push((Arrange(A::Rename(i)), "edit", tr!("Переименовать")))

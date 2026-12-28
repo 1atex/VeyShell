@@ -1959,7 +1959,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "veyra"
-version = "2.6.1"
+version = "2.6.2"
 dependencies = [
  "base64ct",
  "chacha20poly1305",
@@ -1988,7 +1988,7 @@ dependencies = [
 
 [[package]]
 name = "veyra-i18n"
-version = "2.6.1"
+version = "2.6.2"
 dependencies = [
  "tempfile",
  "veyra-i18n-macros",
@@ -1996,7 +1996,7 @@ dependencies = [
 
 [[package]]
 name = "veyra-i18n-macros"
-version = "2.6.1"
+version = "2.6.2"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -2006,7 +2006,7 @@ dependencies = [
 
 [[package]]
 name = "veyra-mcp"
-version = "2.6.1"
+version = "2.6.2"
 dependencies = [
  "anyhow",
  "getrandom 0.4.4",
@@ -2023,7 +2023,7 @@ dependencies = [
 
 [[package]]
 name = "veyra-ssh"
-version = "2.6.1"
+version = "2.6.2"
 dependencies = [
  "anyhow",
  "futures-util",
@@ -2045,7 +2045,7 @@ dependencies = [
 
 [[package]]
 name = "veyra-terminal"
-version = "2.6.1"
+version = "2.6.2"
 dependencies = [
  "alacritty_terminal",
  "veyra-i18n",
@@ -2053,7 +2053,7 @@ dependencies = [
 
 [[package]]
 name = "veyra-ui"
-version = "2.6.1"
+version = "2.6.2"
 dependencies = [
  "veyra-i18n",
  "windows",

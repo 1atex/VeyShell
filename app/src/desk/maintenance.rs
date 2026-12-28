@@ -480,17 +480,33 @@ impl Frame<'_> {
             self.bind(row, a)
         }
         if offer {
-            self.small(
-                rect(x + 24., y + 394., 295., 40.),
-                tr!("Анонимная статистика · по желанию"),
+            let row = rect(x + 18., y + 389., 490., 52.);
+            let mark = rect(row.x + 12., row.y + 16., 20., 20.);
+            let bg = if d.hover == Some(ToggleLaunchCount) {
+                p.sel
+            } else {
+                p.card
+            };
+            c.fill(row, 16., bg);
+            c.fill(mark, 5., p.fg);
+            if d.count_launch {
+                c.symbol("check", mark, 18., p.on);
+            } else {
+                c.fill(mark.inset(2.), 3., bg);
+            }
+            c.label(
+                rect(row.x + 44., row.y + 3., 435., 24.),
+                tr!("Анонимно учесть первый запуск"),
+                Font::Label,
+                p.ink,
             );
-            self.button(
-                rect(x + 326., y + 394., 178., 40.),
-                ShareFirstLaunch,
-                tr!("Учесть запуск"),
-                "equalizer",
-                false,
+            c.label(
+                rect(row.x + 44., row.y + 25., 435., 22.),
+                tr!("При продолжении отправим на veyshell.tech только версию"),
+                Font::Caption,
+                p.sub,
             );
+            self.bind(row, ToggleLaunchCount);
         }
         c.reset_transform();
     }

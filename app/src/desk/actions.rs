@@ -230,6 +230,17 @@ impl Workspace {
         }
         let editing_font = self.desk.panel == Some(Panel::Typography);
         let welcome = self.desk.panel == Some(Panel::Welcome);
+        if welcome && self.desk.first_launch && !matches!(a, Language(_) | ToggleLaunchCount) {
+            self.desk.first_launch = false;
+            if self.desk.count_launch
+                && self.desk.height >= 472.
+                && matches!(a, Login | Import | RestoreBook | Cloud(sync::Command::Open))
+            {
+                let _ = std::thread::Builder::new()
+                    .name("first-launch".into())
+                    .spawn(crate::update::share_first_launch);
+            }
+        }
         self.desk.panel = None;
         if self.desk.motion && a != Animations {
             self.animate(Button::Ui(a))
@@ -438,6 +449,8 @@ impl Workspace {
             }
             Go(page) => d.go(page),
             Show(Panel::Containers) => d.set_containers(a),
+            Show(Panel::UploadAccess(node)) => self.upload_settings(node, None),
+            SetUpload(node, level) => self.upload_settings(node, Some(level)),
             Show(panel) => {
                 if let Panel::BookMenu(arrange::Node::Host(i), ..) = panel {
                     d.server_mcp = self
@@ -602,21 +615,11 @@ impl Workspace {
                     let _ = copy(self.hwnd, &s);
                 }
             }
-            ShareFirstLaunch => {
+            ToggleLaunchCount => {
                 if welcome {
                     d.panel = Some(Panel::Welcome);
-                    if std::mem::take(&mut d.first_launch)
-                        && dialog(
-                            self.hwnd,
-                            tr!(
-                                "Отправить на veyshell.tech одно сообщение о первом запуске и версии VeyShell? Без идентификатора устройства, адресов серверов и содержимого сеансов. Повторных отправок не будет. Отказ не влияет на работу приложения."
-                            ),
-                            MB_YESNO | MB_ICONINFORMATION | MB_DEFBUTTON2,
-                        ) == IDYES
-                    {
-                        let _ = std::thread::Builder::new()
-                            .name("first-launch".into())
-                            .spawn(crate::update::share_first_launch);
+                    if d.first_launch {
+                        d.count_launch = !d.count_launch;
                     }
                 }
             }
@@ -1195,6 +1198,15 @@ impl Workspace {
                     }
                 }
                 match k {
+                    VK_SPACE
+                        if d.panel == Some(Panel::Welcome)
+                            && d.first_launch
+                            && d.height >= 472. =>
+                    {
+                        if m.lParam.0 & (1 << 30) == 0 {
+                            self.desk_action(ToggleLaunchCount);
+                        }
+                    }
                     VK_RETURN if d.panel == Some(Panel::Welcome) => self.desk_action(Login),
                     VK_I if ctrl && d.panel == Some(Panel::Welcome) => self.desk_action(Import),
                     VK_ESCAPE if d.panel.is_some() => self.desk_action(Dismiss),

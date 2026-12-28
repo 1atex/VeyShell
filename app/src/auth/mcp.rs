@@ -5,6 +5,83 @@ use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 use veyra_i18n::tr;
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum UploadPolicy {
+    Disabled,
+    #[default]
+    Ask,
+    Folder(std::path::PathBuf),
+}
+
+impl UploadPolicy {
+    pub fn describe(&self) -> serde_json::Value {
+        match self {
+            Self::Ask => serde_json::json!({"mode":"ask"}),
+            Self::Disabled => serde_json::json!({"mode":"disabled"}),
+            Self::Folder(path) => serde_json::json!({"mode":"folder","local_root":path}),
+        }
+    }
+}
+
+fn policy_key(id: &str) -> String {
+    format!(
+        "Veyra/mcp/upload/{}",
+        hex::encode(Sha256::digest(id.as_bytes()))
+    )
+}
+
+pub fn upload_policy(id: &str) -> Result<UploadPolicy, String> {
+    let Some(value) = vault::read(&policy_key(id))? else {
+        return Ok(UploadPolicy::Ask);
+    };
+    match value.strip_prefix("folder:") {
+        Some(dir) if std::path::Path::new(dir).is_absolute() => {
+            Ok(UploadPolicy::Folder(dir.into()))
+        }
+        _ => Ok(UploadPolicy::Disabled),
+    }
+}
+
+pub fn binding_id(host: Option<&Profile>, folder: Option<&str>) -> Result<String, String> {
+    let fail =
+        tr!("Привязка MCP отозвана или параметры сервера изменились. Скопируйте MCP заново.");
+    let key = match (host, folder) {
+        (Some(p), None) => target(p),
+        (None, Some(f)) => group_key(&group_id(f)),
+        _ => return Err(fail.into()),
+    };
+    let entry = vault::read(&key)?.ok_or(fail)?;
+    let (_, id) = entry.split_once(':').ok_or(fail)?;
+    if id.len() != 32 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(fail.into());
+    }
+    Ok(id.into())
+}
+
+pub fn set_upload_policy(id: &str, mode: &UploadPolicy) -> Result<(), String> {
+    let _guard = vault::lock()?;
+    let key = policy_key(id);
+    match mode {
+        UploadPolicy::Ask => vault::remove(&key),
+        UploadPolicy::Disabled => vault::write(&key, "disabled"),
+        UploadPolicy::Folder(dir) => vault::write(
+            &key,
+            &format!("folder:{}", dir.to_str().ok_or(tr!("Путь недоступен"))?),
+        ),
+    }
+}
+
+fn remove_binding(key: &str) -> Result<(), String> {
+    let old = vault::read(key)?;
+    vault::remove(key)?;
+    if let Some(record) = old
+        && let Some((_, id)) = record.split_once(':')
+    {
+        vault::remove(&policy_key(id))?;
+    }
+    Ok(())
+}
+
 fn target(p: &Profile) -> String {
     format!("Veyra/mcp/server/{}", endpoint(&p.user, &p.host, p.port))
 }
@@ -15,7 +92,7 @@ pub fn active(p: &Profile) -> bool {
 
 pub fn revoke(p: &Profile) -> Result<(), String> {
     let _guard = vault::lock()?;
-    vault::remove(&target(p))
+    remove_binding(&target(p))
 }
 
 // Deleting the last alias must not let an old registration come back on reimport.
@@ -91,7 +168,7 @@ pub fn group_active(path: &str) -> bool {
 
 pub fn group_revoke(path: &str) -> Result<(), String> {
     let _guard = vault::lock()?;
-    vault::remove(&group_key(&group_id(path)))
+    remove_binding(&group_key(&group_id(path)))
 }
 
 pub fn group_issue(

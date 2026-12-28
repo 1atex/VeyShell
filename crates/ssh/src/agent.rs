@@ -13,6 +13,17 @@ use veyra_i18n::tr;
 
 pub use crate::sftp::publish::pin;
 
+/// The SSH peer may have run the command. Do not retry without checking.
+#[derive(Debug)]
+pub struct UnknownOutcome(&'static str);
+
+impl std::fmt::Display for UnknownOutcome {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.0)
+    }
+}
+impl std::error::Error for UnknownOutcome {}
+
 pub struct Session {
     conn: Connection,
     runtime: Runtime,
@@ -83,10 +94,13 @@ impl Session {
         let ssh = &self.conn.ssh;
         self.runtime.block_on(async {
             let mut ch = timeout(Duration::from_secs(8), ssh.channel_open_session()).await??;
+            let mut attempted = false;
             let response = timeout(Duration::from_secs(seconds), async {
                 let _display=if x11{Some(self.conn.x11.request(&mut ch).await?)}else{None};
-                ch.exec(true, command.as_bytes()).await?;
-                ch.eof().await?;
+                attempted = true;
+                let missing = || UnknownOutcome(tr!("Нет кода завершения. Проверьте состояние перед повтором."));
+                ch.exec(true, command.as_bytes()).await.map_err(|_| missing())?;
+                ch.eof().await.map_err(|_| missing())?;
                 let (mut out, mut err, mut code, mut truncated) = (Vec::new(),Vec::new(),None,false);
                 while let Some(msg) = ch.wait().await {
                     match msg {
@@ -98,7 +112,7 @@ impl Session {
                         _ => {}
                     }
                 }
-                let exit_code = code.context(tr!("Нет кода завершения. Проверьте состояние перед повтором."))?;
+                let exit_code = code.ok_or_else(missing)?;
                 Ok(Output {
                     exit_code,
                     stdout: String::from_utf8_lossy(&out).into_owned(),
@@ -111,7 +125,10 @@ impl Session {
                 let _ = ch.signal(Sig::TERM).await;
                 let _ = ch.close().await;
             }).await;
-            tr!(bail!("Тайм-аут. Команда могла продолжить работу на сервере. Проверьте состояние перед повтором."))
+            if attempted {
+                return Err(UnknownOutcome(tr!("Тайм-аут. Команда могла продолжить работу на сервере. Проверьте состояние перед повтором.")).into());
+            }
+            tr!(bail!("Истекло время входа по SSH"))
         })
     }
 
