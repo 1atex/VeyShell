@@ -23,6 +23,7 @@ mod containers;
 pub(crate) use components::{Palette, mix};
 mod connect;
 mod dock;
+mod external;
 mod files;
 mod folders;
 mod hardware;
@@ -139,6 +140,8 @@ pub enum Act {
     Dismiss,
     Surface,
     Login,
+    External(Option<usize>),
+    ExternalProtocol(usize),
     Load(usize),
     QuickLogin(usize),
     Inspect(usize),
@@ -351,6 +354,7 @@ pub struct Desk {
     caret: usize,
     select_all: bool,
     kind: Act,
+    external_available: bool,
     notice: String,
     pub hover: Option<Act>,
     pub down: Option<Act>,
@@ -418,6 +422,7 @@ impl Desk {
             caret: 0,
             select_all: false,
             kind: SearchHost,
+            external_available: false,
             notice: String::new(),
             hover: None,
             down: None,
@@ -480,6 +485,10 @@ impl Desk {
     pub(crate) fn selection(&self, a: Act) -> Option<usize> {
         Some(match a {
             Scope(_) => self.scope,
+            ExternalProtocol(_) => match self.kind {
+                ExternalProtocol(i) => i,
+                _ => return None,
+            },
             FleetHours(_) => self.fleet.period,
             Config(_) => self.config,
             SidebarSize(_) => self.custom.sidebar,

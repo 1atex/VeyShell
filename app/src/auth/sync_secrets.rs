@@ -511,8 +511,15 @@ mod tests {
         stage().undo().unwrap();
         assert!(!vault::exists(&name).unwrap());
         let changes = stage();
-        vault::write(&name, "edited").unwrap();
+        // Match a real editor: serialize WinCred mutations with the other
+        // writers before testing a later, independent rollback.
+        {
+            let _guard = vault::lock().unwrap();
+            vault::write(&name, "edited").unwrap();
+            assert!(vault::read(&name).unwrap().is_some_and(|s| *s == "edited"));
+        }
         changes.undo().unwrap();
+        let _guard = vault::lock().unwrap();
         let value = vault::read(&name).unwrap();
         vault::remove(&name).unwrap();
         assert_eq!(value.as_deref().map(String::as_str), Some("edited"));

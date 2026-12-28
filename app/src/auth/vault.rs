@@ -21,6 +21,12 @@ fn wide(name: &str) -> Vec<u16> {
 // CredWriteW replaces an existing record. Serialize the check and write with
 // other Veyra writers for one account at a time, never an entire import.
 pub(super) fn lock() -> Result<File, String> {
+    named_lock("access.lock")
+}
+
+// The sync link uses sync.lock, while an import may already hold access.lock.
+// Take this innermost lock only for one WinCred mutation, across both paths.
+fn named_lock(name: &str) -> Result<File, String> {
     let dir = std::env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
         .filter(|root| root.is_absolute())
@@ -31,7 +37,7 @@ pub(super) fn lock() -> Result<File, String> {
         .create(true)
         .truncate(false)
         .write(true)
-        .open(dir.join("access.lock"))
+        .open(dir.join(name))
         .map_err(|_| tr!("Не удалось открыть блокировку хранилища"))?;
     // Auto-sync can hand a prepared import holding this lock to the UI
     // thread. Never wait indefinitely for that same thread to process it.
@@ -73,6 +79,7 @@ pub(super) fn validate(secret: &str) -> Result<(), String> {
 
 pub(super) fn write(name: &str, secret: &str) -> Result<(), String> {
     validate(secret)?;
+    let _writer = named_lock("wincred.lock")?;
     let mut name = wide(name);
     let credential = CREDENTIALW {
         Type: CRED_TYPE_GENERIC,
@@ -136,6 +143,7 @@ fn lookup<T>(name: &str, decode: impl FnOnce(&[u8]) -> Option<T>) -> Result<Opti
 }
 
 pub(super) fn remove(name: &str) -> Result<(), String> {
+    let _writer = named_lock("wincred.lock")?;
     let name = wide(name);
     match unsafe { CredDeleteW(PCWSTR(name.as_ptr()), CRED_TYPE_GENERIC, None) } {
         Err(e) if e.code() != MISSING => Err(tr!(format!(

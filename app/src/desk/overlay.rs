@@ -236,9 +236,11 @@ impl Frame<'_> {
             return self.deck_editor();
         }
         let site = panel == Panel::Editor && d.kind == McpSite;
+        let external = panel == Panel::Editor && matches!(d.kind, ExternalProtocol(_));
         let w = if site { 590. } else { 488. };
         let notice = || assistant::wrap(&d.notice, 46);
         let h = match panel {
+            Panel::Editor if external => 426.,
             Panel::Editor => 156. + 65. * d.edit.len() as f32,
             Panel::Source => 287.,
             Panel::Alert => 157. + 22. * notice().take(16).count() as f32,
@@ -247,8 +249,9 @@ impl Frame<'_> {
             Panel::Access if self.app.bulk.busy() => 150.,
             Panel::Access => 438.,
             Panel::Sort => 404.,
-            Panel::Tools if d.page == Servers => 500.,
-            Panel::Search => 506.,
+            Panel::Tools if d.page == Servers => 550.,
+            Panel::Search => 556.,
+            Panel::Pick => 450.,
             _ => 400.,
         };
         let x = (d.width - w) / 2.;
@@ -281,6 +284,7 @@ impl Frame<'_> {
             Panel::Migration => return self.migration_panel(),
             Panel::Access => tr!("Доступ к серверам"),
             Panel::Editor => match d.kind {
+                ExternalProtocol(_) => tr!("Другие подключения"),
                 Role(roles::Action::Name) => tr!("Название роли"),
                 Role(roles::Action::Port) => tr!("HTTP на сервере"),
                 Hardware(_) => tr!("Характеристики сервера"),
@@ -328,6 +332,7 @@ impl Frame<'_> {
             Panel::Source => "download",
             Panel::Access => "key",
             _ => match d.kind {
+                ExternalProtocol(_) => "conversion_path",
                 Hardware(_) => "memory",
                 Role(_) => "group",
                 SharedPassword | FillLogins | AiSettings | Permissions => "key",
@@ -443,8 +448,13 @@ impl Frame<'_> {
                         "content_copy",
                         tr!("Скопировать MCP для агента"),
                     ),
+                    (
+                        External(Some(d.selected)),
+                        "conversion_path",
+                        external::LABEL,
+                    ),
                 ];
-                group(335., &tools[..if d.page == Servers { 3 } else { 1 }]);
+                group(335., &tools[..if d.page == Servers { 4 } else { 1 }]);
             }
             Panel::Search | Panel::Pick => {
                 group(
@@ -452,10 +462,11 @@ impl Frame<'_> {
                     &[
                         (SearchHost, "search", tr!("Поиск по серверам")),
                         (Login, "add", tr!("Подключить сервер")),
+                        (External(None), "conversion_path", external::LABEL),
                     ],
                 );
                 group(
-                    185.,
+                    235.,
                     &[
                         (Go(Servers), "dns", tr!("Все серверы")),
                         (Go(Terminal), "terminal", tr!("Терминал")),
@@ -465,7 +476,7 @@ impl Frame<'_> {
                 );
                 if panel == Panel::Search {
                     group(
-                        394.,
+                        444.,
                         &[
                             (
                                 Ops(Operation::Open),
@@ -617,6 +628,10 @@ impl Frame<'_> {
             }
             Panel::Editor => {
                 let labels = match d.kind {
+                    ExternalProtocol(i) => {
+                        self.external_controls(area, i);
+                        vec![tr!("Адрес сервера · имя хоста или IP"), tr!("Порт")]
+                    }
                     McpSite => vec![
                         tr!("Папка сайта с index.html · полный путь в Windows"),
                         tr!("Пользователь SSH"),
@@ -695,7 +710,7 @@ impl Frame<'_> {
                     let pick = site && matches!(i, 0 | 5);
                     let field = rect(
                         x + 22.,
-                        y + 76. + i as f32 * 65.,
+                        y + if external { 130. } else { 76. } + i as f32 * 65.,
                         w - if pick { 144. } else { 44. },
                         59.,
                     );
@@ -754,6 +769,10 @@ impl Frame<'_> {
                 }
                 if d.ai_editor() {
                     self.ai_key_control(rect(x + 22., y + h - 64., w - 207., 43.));
+                }
+                if external {
+                    c.reset_transform();
+                    return;
                 }
                 if site {
                     let bottom = y + h - 64.;

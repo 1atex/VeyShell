@@ -6,6 +6,7 @@ mod auth;
 mod backup;
 mod browser;
 mod desk;
+mod external;
 mod import;
 mod input;
 mod layout;

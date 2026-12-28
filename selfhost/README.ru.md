@@ -4,7 +4,7 @@
 
 Если вы пользуетесь VeyShell на нескольких устройствах, книгу серверов можно синхронизировать через собственный Linux-сервер. Он хранит зашифрованную копию списка. У него нет доступа по SSH к вашим машинам. Регистрация и вход через Google не нужны. Если вы работаете на одном компьютере, синхронизацию можно оставить выключенной.
 
-**На всех устройствах нужна предварительная сборка из ветки `preview/portable`.** [Windows](https://github.com/1atex/VeyShell/actions/workflows/build.yml?query=branch%3Apreview%2Fportable) · [iOS, Android и Linux](https://github.com/1atex/VeyShell/actions/workflows/portable.yml?query=branch%3Apreview%2Fportable). Чтобы скачать файлы GitHub Actions, войдите в GitHub. Сборка для Windows и IPA без подписи. Для установки на iPhone нужна подпись Apple. В стабильной Windows 2.5.4 и отдельной утилите VeyShellSync поддержки своего сервера нет.
+**[Скачать клиенты](https://github.com/1atex/VeyShell/releases/tag/v2.6.0)** · Windows 2.6.0 и предварительные сборки 0.2.0 для Linux, Android и iOS. У Android временная тестовая подпись. Перед удалением старой сборки сохраните локальные данные. Для установки IPA нужна собственная подпись Apple. Версия 2.5.4 для Windows и отдельная утилита VeyShellSync не поддерживают свой сервер.
 
 ## Как запустить
 
@@ -13,7 +13,7 @@
 Замените `sync.example.org` на свой домен.
 
 ```sh
-git clone --branch preview/portable --single-branch https://github.com/1atex/VeyShell.git
+git clone --branch main --single-branch https://github.com/1atex/VeyShell.git
 cd VeyShell/selfhost
 sh setup.sh sync.example.org
 curl -fsS -o /dev/null -w '%{http_code}\n' https://sync.example.org/healthz

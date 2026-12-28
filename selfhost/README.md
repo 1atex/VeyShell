@@ -4,14 +4,14 @@
 
 Sync a list of SSH servers between devices using a Linux host you control. The server stores one encrypted snapshot per vault. It does not open SSH connections, run commands, or need a Google account. If you only use one device, you can leave sync off.
 
-**Use preview clients from `preview/portable` on all devices.** [Windows builds](https://github.com/1atex/VeyShell/actions/workflows/build.yml?query=branch%3Apreview%2Fportable) · [iOS, Android and Linux builds](https://github.com/1atex/VeyShell/actions/workflows/portable.yml?query=branch%3Apreview%2Fportable). CI artifacts require a GitHub login. The Windows preview and iPhone IPA are unsigned. The IPA requires signing before installation. Windows 2.5.4 and the legacy standalone bridge cannot use this server.
+**[Get the clients](https://github.com/1atex/VeyShell/releases/tag/v2.6.0)** · Windows 2.6.0 and preview 0.2.0 for Linux, Android and iOS. The Android preview uses a temporary test signature and may require a fresh installation. Back up your local data before uninstalling. Sign the IPA with your own Apple identity before installing. The older 2.5.4 Windows client and standalone bridge cannot use this server.
 
 ## Set up the first device
 
 Use a dedicated DNS name pointing to a Linux host with Git, Docker Engine and Compose v2. Make sure both A and any AAAA records reach the server. The included [Caddy configuration](Caddyfile) needs ports 80 and 443 free and reachable for [automatic HTTPS](https://caddyserver.com/docs/automatic-https). If you already run a reverse proxy, see below. Replace `sync.example.org` in the commands.
 
 ```sh
-git clone --branch preview/portable --single-branch https://github.com/1atex/VeyShell.git
+git clone --branch main --single-branch https://github.com/1atex/VeyShell.git
 cd VeyShell/selfhost
 sh setup.sh sync.example.org
 curl -fsS -o /dev/null -w '%{http_code}\n' https://sync.example.org/healthz

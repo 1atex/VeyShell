@@ -3,7 +3,7 @@
 </p>
 <h1 align="center">VeyShell</h1>
 <p align="center">
-  <strong>SSH, SFTP and live server metrics in one native Windows app.</strong><br>
+  <strong>SSH, SFTP and server monitoring for Windows. Sync profiles on a server you control.</strong><br>
   Built with Rust, Win32, Direct2D and DirectWrite. Available in English and Russian.
 </p>
 <p align="center">
@@ -31,11 +31,28 @@
 
 Open up to eight SSH tabs. Split two sessions side by side with <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>S</kbd> or toggle SFTP with <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>F</kbd>. Press <kbd>F1</kbd> for the full shortcut list.
 
-## Sync on your own server · Preview
+## Other connections on Windows
 
-Keep the server list on one device, use VeyShell sync, or run the [open-source vault](selfhost/) on your own Linux host. The preview clients for Windows, iOS, Android and Linux encrypt profiles before upload. Saved passwords and exportable SSH keys require a separate opt-in. Self-hosted vaults work without Google or a VeyShell account. [Individual device access](selfhost/README.md#revoke-one-device) lets the owner revoke one pairing code and rotate the vault encryption key while keeping the other devices connected.
+Right-click a server or press <kbd>Ctrl</kbd> + <kbd>K</kbd> and choose **RDP · VNC · Telnet · Raw TCP**. Review the destination, set the port and confirm. VeyShell opens a separate client using the address and port. It never passes your saved SSH login or keys. These connections go directly to the host, bypassing SSH jump hosts and tunnels.
 
-Start with the [English deployment guide](selfhost/README.md) or [инструкция на русском](selfhost/README.ru.md). Both cover the data visible to the operator, pairing, backups and recovery. Use the clients from this branch. The stable Windows 2.5.4 download and the standalone legacy bridge do not support private vaults.
+| Protocol | External client | Default port |
+| --- | --- | ---: |
+| RDP | Windows Remote Desktop (mstsc) | 3389 |
+| VNC | TigerVNC Viewer | 5900 |
+| Telnet | PuTTY | 23 |
+| Raw TCP | PuTTY | 80 |
+
+![A Telnet connection to a simulated lab router showing the destination, client and warning before launch](assets/other-connections.png)
+
+Install PuTTY or TigerVNC in the default Program Files directory to use its shortcuts. Telnet and raw TCP have no built-in encryption. Use SSH for passwords and private data.
+
+## Sync on your own server
+
+Keep the server list on one device, use VeyShell sync, or run the [open-source vault](selfhost/) on your own Linux host. Windows 2.6.0 and the Linux, Android and iOS preview clients encrypt profiles before upload. Saved passwords and exportable SSH keys require a separate opt-in. Self-hosted vaults work without Google or a VeyShell account. [Individual device access](selfhost/README.md#revoke-one-device) lets the owner revoke one pairing code and rotate the vault encryption key while keeping the other devices connected.
+
+Start with the [English deployment guide](selfhost/README.md) or [инструкция на русском](selfhost/README.ru.md). Both cover the data visible to the operator, pairing, backups and recovery. [Download Windows and preview clients](https://github.com/1atex/VeyShell/releases/tag/v2.6.0). Linux users can choose a Debian package or tarball. The Android preview uses a temporary test signature. The iOS IPA needs Apple signing. Back up local profiles before replacing a preview build.
+
+Every device code grants read and write access to the entire synced book. Revoking a code blocks future sync for all its copies. It cannot remove data already downloaded or disconnect existing SSH sessions. Keep the owner key offline and refresh any Google recovery backup after switching to device access.
 
 ## Server monitoring
 

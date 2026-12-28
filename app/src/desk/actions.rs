@@ -494,6 +494,10 @@ impl Workspace {
                 }
             }
             Login => return self.open_login(None),
+            External(index) => d.open_external(index),
+            ExternalProtocol(i) if editor => d.select_external(i),
+            ExternalProtocol(_) => {}
+            SaveEdit if editor && matches!(d.kind, ExternalProtocol(_)) => self.submit_external(),
             Load(i) => return self.open_login(Some(i)),
             QuickLogin(i) => {
                 if self.book.entries.get(i).is_none() {
@@ -758,7 +762,7 @@ impl Workspace {
                 panel,
                 Panel::Editor | Panel::Source | Panel::Toolbox | Panel::Access
             )
-            && !matches!(a, Focus(_))
+            && !matches!(a, Focus(_) | ExternalProtocol(_))
         {
             self.animate(Button::Ui(Show(panel)));
         }
@@ -1328,6 +1332,11 @@ impl Workspace {
                         }
                         d.select_all = false;
                     }
+                    VK_1 | VK_2 | VK_3 | VK_4
+                        if ctrl && editor && matches!(d.kind, ExternalProtocol(_)) =>
+                    {
+                        self.desk_action(ExternalProtocol((k.0 - VK_1.0) as usize));
+                    }
                     VK_TAB if editor => {
                         d.select_all = false;
                         d.edit_idx = (d.edit_idx + 1) % d.edit.len()
@@ -1392,7 +1401,12 @@ impl Workspace {
                             }
                             if matches!(
                                 d.kind,
-                                RenameProfile(_) | FillLogins | Role(_) | Arrange(_) | McpSite
+                                RenameProfile(_)
+                                    | FillLogins
+                                    | Role(_)
+                                    | Arrange(_)
+                                    | McpSite
+                                    | ExternalProtocol(_)
                             ) && s.chars().any(char::is_control)
                             {
                                 s.zeroize();
