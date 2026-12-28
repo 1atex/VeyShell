@@ -112,7 +112,7 @@ fn exchange(book: Book) -> Reply {
             if preview.upload.is_empty() && !rows.is_empty() {
                 return Err(conflict());
             }
-            link.revision = sync_api::put(&link.key, version, &preview.upload, secrets)?;
+            link.revision = sync_api::put(&link.key, version, &preview.upload, secrets, None)?;
         }
         Plan::Same => link.revision = version,
     }

@@ -1,0 +1,5 @@
+/.env
+/create.token
+/vaults/
+/.restore-*/
+/.new-token-*

@@ -16,6 +16,10 @@ use windows::{
 };
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
+mod endpoint;
+use endpoint::Endpoint;
+pub(crate) use endpoint::Setup;
+
 const DOMAIN: &str = "VeyShell sync v1";
 const MAX_BLOB: usize = 1 << 20;
 const MAX_REV: u64 = 9_999_999_999_999_999; // 16 decimal digits on portable clients
@@ -140,11 +144,13 @@ pub(crate) fn validate(hosts: &[Profile]) -> Result<(), String> {
     Ok(())
 }
 
-pub fn new_key() -> Zeroizing<String> {
+pub(crate) fn new_key(setup: Option<&Setup>) -> Zeroizing<String> {
     let mut raw = Zeroizing::new([0u8; 32]);
     getrandom::fill(&mut raw[..]).expect("OS RNG unavailable");
-    let mut key = Zeroizing::new(String::with_capacity(47));
-    key.push_str("vs1.");
+    let mut key = Zeroizing::new(match setup {
+        Some(s) => format!("vsh1.{}.", s.authority()),
+        None => "vs1.".to_owned(),
+    });
     let mut encoded = Zeroizing::new([0u8; 43]);
     key.push_str(B64::encode(&raw[..], &mut encoded[..]).expect("32-byte base64url"));
     key
@@ -157,6 +163,7 @@ pub fn new_id() -> String {
 }
 
 struct Keys {
+    endpoint: Endpoint,
     id: String,
     token: Zeroizing<String>,
     cipher: XChaCha20Poly1305,
@@ -165,9 +172,8 @@ struct Keys {
 impl Keys {
     fn derive(key: &str) -> Result<Self, String> {
         let bad_key = || tr!("Проверьте ключ восстановления.").to_string();
-        let code = key
-            .strip_prefix("vs1.")
-            .filter(|s| s.len() == 43)
+        let (endpoint, code) = endpoint::split_key(key)
+            .filter(|(_, s)| s.len() == 43)
             .ok_or_else(bad_key)?;
         let mut master = Zeroizing::new([0u8; 32]);
         // Base64ct rejects padding and non-canonical trailing bits.
@@ -178,7 +184,7 @@ impl Keys {
         {
             return Err(bad_key());
         }
-        let kdf = Hkdf::<Sha256>::new(Some(DOMAIN.as_bytes()), &master[..]);
+        let kdf = Hkdf::<Sha256>::new(Some(endpoint.salt().as_bytes()), &master[..]);
         drop(master);
         let mut raw = Zeroizing::new([0u8; 32]);
         kdf.expand(b"id", &mut raw[..]).map_err(|_| invalid())?;
@@ -188,7 +194,12 @@ impl Keys {
         kdf.expand(b"content", &mut raw[..])
             .map_err(|_| invalid())?;
         let cipher = XChaCha20Poly1305::new_from_slice(&raw[..]).map_err(|_| invalid())?;
-        Ok(Self { id, token, cipher })
+        Ok(Self {
+            endpoint,
+            id,
+            token,
+            cipher,
+        })
     }
 
     fn aad(&self, revision: u64) -> String {
@@ -264,6 +275,11 @@ pub fn vault_id(key: &str) -> Result<String, String> {
     Ok(Keys::derive(key)?.id)
 }
 
+pub(crate) fn private_host(key: &str) -> Result<Option<String>, String> {
+    let target = Keys::derive(key)?.endpoint;
+    Ok(target.hosted().then(|| target.authority()))
+}
+
 pub fn get(key: &str) -> Result<(u64, Vec<Profile>, bool), String> {
     let keys = Keys::derive(key)?;
     let (version, blob) = exchange(&keys, Request::Get)?;
@@ -276,6 +292,7 @@ pub fn put(
     expected: u64,
     hosts: &[Profile],
     include_secrets: bool,
+    setup: Option<&Setup>,
 ) -> Result<u64, String> {
     if expected >= MAX_REV {
         return Err(conflict());
@@ -284,7 +301,7 @@ pub fn put(
     let mut nonce = [0u8; 24];
     getrandom::fill(&mut nonce).map_err(|_| invalid())?;
     let body = keys.seal(hosts, expected + 1, nonce, include_secrets)?;
-    let (version, _) = exchange(&keys, Request::Put(expected, &body))?;
+    let (version, _) = exchange(&keys, Request::Put(expected, &body, setup))?;
     Ok(version)
 }
 
@@ -298,7 +315,7 @@ pub fn delete(key: &str, expected: u64) -> Result<(), String> {
 
 enum Request<'a> {
     Get,
-    Put(u64, &'a [u8]),
+    Put(u64, &'a [u8], Option<&'a Setup>),
     Delete(u64),
 }
 
@@ -370,21 +387,38 @@ fn parse_etag(tag: &str) -> Result<u64, String> {
     digits.parse().map_err(|_| invalid())
 }
 
-fn exchange(keys: &Keys, call: Request<'_>) -> Result<(u64, Vec<u8>), String> {
-    let mut headers = Zeroizing::new(Vec::<u16>::with_capacity(256));
+fn request_headers(keys: &Keys, call: &Request<'_>) -> Result<Zeroizing<Vec<u16>>, String> {
+    let mut headers = Zeroizing::new(Vec::<u16>::with_capacity(320));
     headers.extend("Cache-Control: no-store\r\nAuthorization: Bearer ".encode_utf16());
     headers.extend(keys.token.encode_utf16());
     headers.extend("\r\n".encode_utf16());
-    match call {
+    match *call {
         Request::Get => {}
-        Request::Put(0, _) => headers.extend("If-None-Match: *\r\n".encode_utf16()),
-        Request::Put(v, _) | Request::Delete(v) => {
+        Request::Put(0, _, setup) => {
+            headers.extend("If-None-Match: *\r\n".encode_utf16());
+            match setup {
+                Some(s) if s.endpoint == keys.endpoint => {
+                    headers.extend("X-VeyShell-Create: ".encode_utf16());
+                    headers.extend(s.token.encode_utf16());
+                    headers.extend("\r\n".encode_utf16());
+                }
+                None if !keys.endpoint.hosted() => {}
+                _ => return Err(tr!("Проверьте адрес и токен создания хранилища.").into()),
+            }
+        }
+        Request::Put(_, _, Some(_)) => return Err(invalid()),
+        Request::Put(v, _, None) | Request::Delete(v) => {
             headers.extend(format!("If-Match: \"{v}\"\r\n").encode_utf16())
         }
     }
+    Ok(headers)
+}
+
+fn exchange(keys: &Keys, call: Request<'_>) -> Result<(u64, Vec<u8>), String> {
+    let mut headers = request_headers(keys, &call)?;
     let (method, body, want) = match call {
         Request::Get => (w!("GET"), None, 200),
-        Request::Put(v, data) => {
+        Request::Put(v, data, _) => {
             headers.extend("Content-Type: application/octet-stream\r\n".encode_utf16());
             (w!("PUT"), Some(data), if v == 0 { 201 } else { 200 })
         }
@@ -392,12 +426,16 @@ fn exchange(keys: &Keys, call: Request<'_>) -> Result<(u64, Vec<u8>), String> {
     };
     let started = Instant::now();
     let (req, _conn, _session, status) = send(
+        &keys.endpoint,
         method,
         &format!("/sync/v1/vault/{}", keys.id),
         headers,
         body,
     )?;
     match status {
+        401 | 403 | 404 if matches!(call, Request::Put(0, _, Some(_))) => {
+            return Err(tr!("Проверьте адрес и токен создания хранилища.").into());
+        }
         401 | 404 => return Err(tr!("Хранилище не найдено. Проверьте ключ.").into()),
         412 => return Err(conflict()),
         413 => return Err(too_large()),
@@ -411,7 +449,7 @@ fn exchange(keys: &Keys, call: Request<'_>) -> Result<(u64, Vec<u8>), String> {
         _ => {}
     }
     let revision = req.revision()?;
-    if let Request::Put(expected, _) = call {
+    if let Request::Put(expected, _, _) = call {
         return if revision == expected + 1 {
             Ok((revision, Vec::new()))
         } else {
@@ -422,6 +460,7 @@ fn exchange(keys: &Keys, call: Request<'_>) -> Result<(u64, Vec<u8>), String> {
 }
 
 fn send(
+    endpoint: &Endpoint,
     method: windows::core::PCWSTR,
     path: &str,
     headers: Zeroizing<Vec<u16>>,
@@ -453,7 +492,8 @@ fn send(
             )
         })
         .map_err(fail)?;
-        let conn = Handle::new(WinHttpConnect(session.0, w!("veyshell.tech"), 443, 0))?;
+        let host = HSTRING::from(endpoint.host.as_str());
+        let conn = Handle::new(WinHttpConnect(session.0, &host, endpoint.port, 0))?;
         let path = HSTRING::from(path);
         let req = Handle::new(WinHttpOpenRequest(
             conn.0,
@@ -532,6 +572,7 @@ pub(crate) fn account_request(
             .collect(),
     );
     let (req, _conn, _session, status) = send(
+        &Endpoint::cloud(),
         w!("POST"),
         &format!("/account/{action}"),
         headers,
@@ -564,17 +605,17 @@ mod tests {
     #[test]
     #[ignore = "Creates a disposable vault on veyshell.tech. Run manually."]
     fn disposable_vault_round_trip() {
-        let key = new_key();
+        let key = new_key(None);
         let demo = [profile()];
-        let rev = put(&key, 0, &demo, false).unwrap();
+        let rev = put(&key, 0, &demo, false, None).unwrap();
         let result = std::panic::catch_unwind(|| -> Result<(), String> {
             let (n, cloud, false) = get(&key)? else {
                 return Err(invalid());
             };
             assert!(rev == 1 && n == rev && cloud == demo);
-            let next = put(&key, rev, &[], true)?;
+            let next = put(&key, rev, &[], true, None)?;
             assert_eq!(next, 2);
-            assert_eq!(put(&key, rev, &demo, false).unwrap_err(), conflict());
+            assert_eq!(put(&key, rev, &demo, false, None).unwrap_err(), conflict());
             let (n, cloud, true) = get(&key)? else {
                 return Err(invalid());
             };
@@ -611,8 +652,117 @@ mod tests {
     }
 
     #[test]
+    fn self_hosted_portable_fixture() {
+        let secret = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
+        let code = format!("vsh1.sync.example.org:8443.{secret}");
+        let keys = Keys::derive(&code).unwrap();
+        assert_eq!(keys.endpoint.host, "sync.example.org");
+        assert_eq!(keys.endpoint.port, 8443);
+        assert_eq!(keys.id, "D0HLjJsJFGSDj6PybO4c7m9GwntWyS1CvEyLKqKgLeM");
+        assert!(keys.token.as_str() == "Jybb56jQtTzfpWADa6F1_nbXFIimWTBWO9kLR_-isIc");
+        let data = keys.seal(&[profile()], 1, [1; 24], false).unwrap();
+        for other in [
+            format!("vs1.{secret}"),
+            format!("vsh1.sync.example.org.{secret}"),
+        ] {
+            let other = Keys::derive(&other).unwrap();
+            assert_ne!(other.id, keys.id);
+            assert!(other.token != keys.token);
+            assert!(other.open(&data, 1).is_err());
+        }
+    }
+
+    #[test]
+    fn self_hosted_address_validation_and_pairing() {
+        let token = "A".repeat(43);
+        let setup = Setup::parse(&format!(" https://Sync.EXAMPLE.org:443#{token} ")).unwrap();
+        assert_eq!(setup.authority(), "sync.example.org");
+        let key = new_key(Some(&setup));
+        assert_eq!(
+            private_host(&key).unwrap().as_deref(),
+            Some("sync.example.org")
+        );
+        assert!(!key.contains(&token));
+        for host in [
+            "http://example.org",
+            "user@example.org",
+            "example.org/",
+            "example.org?",
+            "localhost",
+            "127.0.0.1",
+            "x:1",
+            "foo..org",
+            "a-.b",
+            "-a.b",
+            "a.b.",
+            "evil.org\\path",
+            "a.b:01",
+            "a.b:65536",
+            "a.b:",
+            "a.b:0",
+            "a.b:+80",
+            "a.b:8:9",
+            "a.b\n",
+            "a.б",
+            "veyshell.tech",
+            "VeyShell.tech:80",
+            "example.org#x",
+            &format!("{}.com", "x".repeat(64)),
+            &format!("{}.{}.com", "a".repeat(60), "b".repeat(56)),
+        ] {
+            assert!(Setup::parse(&format!("{host}#{token}")).is_err());
+            assert!(private_host(&format!("vsh1.{host}.{token}")).is_err());
+        }
+        for host in ["example.org:443", "EXAMPLE.org", "https://example.org"] {
+            assert!(private_host(&format!("vsh1.{host}.{token}")).is_err());
+        }
+        assert!(Setup::parse(&format!("example.org#{}B", "A".repeat(42))).is_err());
+        assert!(Setup::parse(&format!("example.org#{token}\r\nX: abc")).is_err());
+        let max = Setup::parse(&format!(
+            "{}.{}.test:65535#{token}",
+            "a".repeat(60),
+            "b".repeat(54)
+        ))
+        .unwrap();
+        let max_key = new_key(Some(&max));
+        assert_eq!(max_key.len(), 175);
+        let payload = format!("veyshell:link:{}", max_key.as_str());
+        let qr =
+            qrcode::QrCode::with_error_correction_level(payload.as_bytes(), qrcode::EcLevel::M)
+                .unwrap();
+        assert!((qr.width() + 8) * 3 <= 244);
+    }
+
+    #[test]
+    fn self_hosted_creation_header_never_leaves_its_destination() {
+        let token = "A".repeat(43);
+        let setup = Setup::parse(&format!("sync.example.org#{token}")).unwrap();
+        let keys = Keys::derive(&new_key(Some(&setup))).unwrap();
+        let other = Setup::parse(&format!("sync.example.org:123#{token}")).unwrap();
+        let cloud = Keys::derive(&new_key(None)).unwrap();
+        let initial = Request::Put(0, &[], Some(&setup));
+        let headers = request_headers(&keys, &initial).unwrap();
+        let text = String::from_utf16(&headers).unwrap();
+        assert!(text.contains(&format!(
+            "If-None-Match: *\r\nX-VeyShell-Create: {token}\r\n"
+        )));
+        assert!(request_headers(&keys, &Request::Put(0, &[], Some(&other))).is_err());
+        assert!(request_headers(&keys, &Request::Put(0, &[], None)).is_err());
+        assert!(request_headers(&cloud, &initial).is_err());
+        assert!(request_headers(&keys, &Request::Put(1, &[], Some(&setup))).is_err());
+        for call in [Request::Get, Request::Delete(1), Request::Put(1, &[], None)] {
+            let headers = request_headers(&keys, &call).unwrap();
+            assert!(
+                !String::from_utf16(&headers)
+                    .unwrap()
+                    .contains("X-VeyShell-Create")
+            );
+        }
+    }
+
+    #[test]
     fn secret_schema_requires_explicit_opt_in_even_for_empty_lists() {
-        let k = Keys::derive(&new_key()).unwrap();
+        let k = Keys::derive(&new_key(None)).unwrap();
         let mut row = profile();
         let mut c = Credentials::default();
         c.password = "synthetic-only 🔑".into();
@@ -636,7 +786,7 @@ mod tests {
 
     #[test]
     fn strict_codes_and_versions() {
-        let code = new_key();
+        let code = new_key(None);
         assert_eq!(code.len(), 47);
         assert_eq!(vault_id(&code).unwrap().len(), 43);
         assert_eq!(new_id().len(), 22);

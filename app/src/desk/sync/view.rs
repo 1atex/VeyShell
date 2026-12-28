@@ -66,7 +66,22 @@ impl Frame<'_> {
         let (c, p, v) = (self.c, &self.p, &self.d.vault);
         let row = rect(x, y, 488., 68.);
         c.fill(row, 18., p.warm);
-        if let Some(session) = v.session.as_ref().filter(|s| !s.expired()) {
+        if let Some(host) = &v.private_host {
+            c.label(
+                rect(x + 16., y + 9., 320., 25.),
+                tr!("Свой сервер синхронизации"),
+                Font::Heavy,
+                p.ink,
+            );
+            self.small(rect(x + 16., y + 34., 320., 22.), host);
+            self.button(
+                rect(x + 340., y + 13., 135., 42.),
+                Cloud(ServerDetails),
+                tr!("Подробнее"),
+                "",
+                false,
+            );
+        } else if let Some(session) = v.session.as_ref().filter(|s| !s.expired()) {
             let backup = session.has_backup();
             let title = if backup {
                 tr!("Копия ключа сохранена")
@@ -238,7 +253,7 @@ impl Frame<'_> {
         } else if runtime.busy() {
             tr!("Проверяем изменения…")
         } else if !linked {
-            tr!("Сквозное шифрование  ·  veyshell.tech")
+            tr!("Сквозное шифрование")
         } else if runtime.checked.is_some() {
             tr!("Синхронизировано  ·  сквозное шифрование")
         } else {
@@ -320,12 +335,12 @@ impl Frame<'_> {
             self.toggle(x + 442., y + dy + 15., a, on);
         }
         let (action, label, icon) = match version {
-            None => (Create, tr!("Создать хранилище"), "add"),
+            None => (Create, tr!("Создать на veyshell.tech"), "add"),
             Some(0) => (Push, tr!("Отправить с ПК"), "arrow_upward"),
             Some(_) => (ShowCode, tr!("Подключить телефон по QR-коду"), "link"),
         };
         self.button(
-            rect(left, y + 364., 488., 46.),
+            rect(left, y + 364., if linked { 488. } else { 240. }, 46.),
             Cloud(action),
             label,
             icon,
@@ -333,7 +348,9 @@ impl Frame<'_> {
         );
         c.center(
             rect(left, y + 459., 488., 31.),
-            if v.session.as_ref().is_some_and(|s| !s.expired()) {
+            if v.private_host.is_some() {
+                tr!("На своём сервере сохраните ключ восстановления отдельно.")
+            } else if v.session.as_ref().is_some_and(|s| !s.expired()) {
                 tr!("Выход из Google не отключает синхронизацию.")
             } else {
                 tr!("Для синхронизации по QR-коду аккаунт не нужен.")
@@ -349,6 +366,13 @@ impl Frame<'_> {
                 "settings",
             );
         } else {
+            self.button(
+                rect(left + 248., y + 364., 240., 46.),
+                Cloud(CreatePrivate),
+                tr!("Создать на своём сервере"),
+                "add",
+                false,
+            );
             self.text_button(
                 rect(left, y + 416., 488., 38.),
                 Cloud(LinkDevice),

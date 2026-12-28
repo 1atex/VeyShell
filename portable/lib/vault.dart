@@ -15,6 +15,70 @@ Uint8List randomBytes(int n) =>
 String encodeKey(List<int> bytes) =>
     base64Url.encode(bytes).replaceAll('=', '');
 String newRecoveryKey() => 'vs1.' + encodeKey(randomBytes(32));
+
+// The only allowed destination is a canonical DNS authority. In particular,
+// never parse the setup code as a URL; its secret is not a URI component.
+const _hostError = LibraryError('selfHost');
+final _label = RegExp(r'^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$');
+final _encoded32 = RegExp(r'^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$');
+
+String _authority(String input) {
+  if (input.length > 126 || input.codeUnits.any((c) => c > 127)) {
+    throw _hostError;
+  }
+  final parts = input.toLowerCase().split(':');
+  final host = parts.first;
+  final labels = host.split('.');
+  if (host == 'veyshell.tech' ||
+      host.length > 120 ||
+      labels.length < 2 ||
+      labels.any((label) => !_label.hasMatch(label)) ||
+      !labels.last.contains(RegExp('[a-z]'))) {
+    throw _hostError;
+  }
+  if (parts.length == 1) return host;
+  final port = parts.last;
+  if (parts.length != 2 ||
+      !RegExp(r'^[1-9][0-9]{0,4}$').hasMatch(port) ||
+      int.parse(port) > 65535) {
+    throw _hostError;
+  }
+  return port == '443' ? host : '$host:$port';
+}
+
+class VaultSetup {
+  final String authority, token;
+  const VaultSetup._(this.authority, this.token);
+}
+
+VaultSetup parseSetup(String input) {
+  var code = input.trim();
+  if (code.startsWith('https://')) code = code.substring(8);
+  if (code.length > 170) throw _hostError;
+  final parts = code.split('#');
+  if (parts.length != 2 || !_encoded32.hasMatch(parts.last)) throw _hostError;
+  return VaultSetup._(_authority(parts.first), parts.last);
+}
+
+// null always means a valid legacy cloud key. A malformed private key must
+// fail closed, never retry against the cloud.
+String? recoveryHost(String code) {
+  if (code.length == 47 &&
+      code.startsWith('vs1.') &&
+      _encoded32.hasMatch(code.substring(4)))
+    return null;
+  if (!code.startsWith('vsh1.') || code.length > 175 || code.length < 52) {
+    throw const LibraryError('invalid');
+  }
+  final separator = code.lastIndexOf('.');
+  if (separator <= 5 || !_encoded32.hasMatch(code.substring(separator + 1))) {
+    throw const LibraryError('invalid');
+  }
+  final host = code.substring(5, separator);
+  if (_authority(host) != host) throw _hostError;
+  return host;
+}
+
 final _cipher = Xchacha20.poly1305Aead();
 
 Future<Uint8List> seal(List<int> data, SecretKey key, String aad) async {
@@ -82,19 +146,18 @@ void checkSecrets(List<Host> hosts, Map<String, Credentials> secrets) {
 
 class VaultKeys {
   final String id, token;
+  final String? selfHost;
+  Uri get uri => Uri.https(selfHost ?? 'veyshell.tech', '/sync/v1/vault/$id');
   final SecretKey _content;
-  VaultKeys._(this.id, this.token, this._content);
+  VaultKeys._(this.id, this.token, this._content, this.selfHost);
   static Future<VaultKeys> derive(String code) async {
-    if (!RegExp(r'^vs1\.[A-Za-z0-9_-]{43}$').hasMatch(code))
-      throw const LibraryError('invalid');
-    final raw = base64Url.decode(code.substring(4) + '=');
-    if (encodeKey(raw) != code.substring(4))
-      throw const LibraryError('invalid');
+    final host = recoveryHost(code);
+    final raw = base64Url.decode(code.substring(code.length - 43) + '=');
     final ikm = SecretKey(raw);
     final kdf = Hkdf(hmac: Hmac.sha256(), outputLength: 32);
     Future<SecretKey> deriveKey(String purpose) => kdf.deriveKey(
       secretKey: ikm,
-      nonce: utf8.encode(_domain),
+      nonce: utf8.encode(host == null ? _domain : '$_domain|https://$host'),
       info: utf8.encode(purpose),
     );
     Future<String> encoded(String purpose) async =>
@@ -104,6 +167,7 @@ class VaultKeys {
         await encoded('id'),
         await encoded('auth'),
         await deriveKey('content'),
+        host,
       );
     } finally {
       raw.fillRange(0, raw.length, 0);
@@ -191,6 +255,7 @@ abstract interface class VaultTransport {
     String method, {
     int? expected,
     Uint8List? bytes,
+    String? creationToken,
   });
 }
 
@@ -201,7 +266,14 @@ class SyncTransport implements VaultTransport {
     String method, {
     int? expected,
     Uint8List? bytes,
+    String? creationToken,
   }) async {
+    final privateCreate =
+        keys.selfHost != null && method == 'PUT' && expected == 0;
+    if (privateCreate != (creationToken != null) ||
+        (creationToken != null && !_encoded32.hasMatch(creationToken))) {
+      throw _hostError;
+    }
     final client = HttpClient()
       ..autoUncompress = false
       ..connectionTimeout = const Duration(seconds: 10);
@@ -212,6 +284,7 @@ class SyncTransport implements VaultTransport {
         method,
         expected,
         bytes,
+        creationToken,
       ).timeout(const Duration(seconds: 35));
     } on LibraryError {
       rethrow;
@@ -228,12 +301,12 @@ class SyncTransport implements VaultTransport {
     String method,
     int? expected,
     Uint8List? bytes,
+    String? creationToken,
   ) async {
-    final req = await client.openUrl(
-      method,
-      Uri.https('veyshell.tech', '/sync/v1/vault/' + keys.id),
-    );
+    final req = await client.openUrl(method, keys.uri);
     req.followRedirects = false;
+    if (creationToken != null)
+      req.headers.set('X-VeyShell-Create', creationToken);
     req.headers.set('Authorization', 'Bearer ' + keys.token);
     req.headers.set('Cache-Control', 'no-store');
     if (expected != null)
@@ -247,6 +320,10 @@ class SyncTransport implements VaultTransport {
       req.add(bytes);
     }
     final res = await req.close();
+    if (creationToken != null &&
+        (res.statusCode == 401 || res.statusCode == 403)) {
+      throw _hostError;
+    }
     if (res.statusCode == 429) throw const LibraryError('rateLimit');
     if (res.statusCode == 404) throw const LibraryError('missing');
     if (res.statusCode == 412) throw const LibraryError('conflict');

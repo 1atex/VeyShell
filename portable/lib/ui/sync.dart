@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../google.dart';
 import '../library.dart';
+import '../vault.dart' show parseSetup, recoveryHost;
 import 'google_card.dart';
 import 'pairing.dart';
 import 'style.dart';
@@ -83,6 +84,128 @@ class _SyncPageState extends State<SyncPage> {
     );
   }
 
+  Future<bool> approve(String host, {required bool creating}) async {
+    final t = context.tr;
+    var approved = false;
+    await showPrivateDialog(
+      context,
+      (c) => AlertDialog(
+        scrollable: true,
+        title: Text(
+          t('Check the sync server', 'Проверьте сервер синхронизации'),
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'https://$host',
+              style: Theme.of(
+                c,
+              ).textTheme.titleMedium?.copyWith(color: c.colors.primary),
+              textDirection: TextDirection.ltr,
+            ),
+            const SizedBox(height: 12),
+            Text(
+              creating
+                  ? t(
+                      'Send the setup code and encrypted server list here, then enable automatic sync? Passwords and SSH keys stay on this device by default.',
+                      'Отправить код настройки и зашифрованный список серверов на этот адрес и включить автообмен? По умолчанию пароли и SSH-ключи остаются на устройстве.',
+                    )
+                  : t(
+                      'Link only a server you trust. This device will download the list and sync changes with this address automatically.',
+                      'Подключайте только доверенный сервер. Устройство скачает список и будет автоматически обмениваться изменениями с этим адресом.',
+                    ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(c),
+            child: Text(t('Cancel', 'Отмена')),
+          ),
+          FilledButton(
+            onPressed: () {
+              approved = true;
+              Navigator.pop(c);
+            },
+            child: Text(
+              creating ? t('Create', 'Создать') : t('Connect', 'Подключить'),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (approved && mounted) (widget.account ?? googleAccount).cancel();
+    return approved && mounted;
+  }
+
+  Future<void> createPrivate() async {
+    final t = context.tr;
+    var setup = '';
+    var accepted = false;
+    await showPrivateDialog(
+      context,
+      (c) => AlertDialog(
+        scrollable: true,
+        title: Text(t('Self-hosted vault', 'Своё хранилище')),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              t(
+                'Paste the setup code from your server. To link an existing vault, use its recovery key instead.',
+                'Вставьте код настройки со своего сервера. Для подключения к существующему хранилищу используйте ключ восстановления.',
+              ),
+            ),
+            const SizedBox(height: 14),
+            TextField(
+              obscureText: true,
+              autocorrect: false,
+              enableSuggestions: false,
+              enableIMEPersonalizedLearning: false,
+              onChanged: (value) => setup = value,
+              decoration: InputDecoration(
+                labelText: t('Setup code', 'Код настройки'),
+                hintText: 'sync.example.org#…',
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(c),
+            child: Text(t('Cancel', 'Отмена')),
+          ),
+          FilledButton(
+            onPressed: () {
+              accepted = true;
+              Navigator.pop(c);
+            },
+            child: Text(t('Continue', 'Продолжить')),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || !accepted || book.linked) return;
+    late final String host;
+    try {
+      host = parseSetup(setup).authority;
+    } on LibraryError catch (e) {
+      setState(() {
+        message = context.error(e);
+        error = true;
+      });
+      return;
+    }
+    if (!await approve(host, creating: true)) return;
+    await run(() async {
+      final code = await book.createVault(setup: setup, approvedHost: host);
+      setup = '';
+      await reveal(code);
+    }, '');
+  }
+
   Future<void> join([String? restored]) async {
     final t = context.tr;
     final success = t('Server list restored.', 'Список серверов восстановлен.');
@@ -161,9 +284,26 @@ class _SyncPageState extends State<SyncPage> {
           destructive: true,
         ))
       return;
+    if (!mounted) return;
+    String? host;
+    try {
+      host = recoveryHost(key);
+    } on LibraryError catch (e) {
+      setState(() {
+        message = context.error(e);
+        error = true;
+      });
+      return;
+    }
+    if (host != null && !await approve(host, creating: false)) return;
     if (mounted)
       await run(
-        () => book.joinVault(key, replaceDetached: replace, share: share),
+        () => book.joinVault(
+          key,
+          replaceDetached: replace,
+          share: share,
+          approvedHost: host,
+        ),
         success,
       );
   }
@@ -248,12 +388,13 @@ class _SyncPageState extends State<SyncPage> {
                 ),
               ),
               const SizedBox(height: 14),
-              GoogleCard(
-                account: widget.account ?? googleAccount,
-                library: book,
-                waiting: busy,
-                onRestore: join,
-              ),
+              if (book.selfHost == null)
+                GoogleCard(
+                  account: widget.account ?? googleAccount,
+                  library: book,
+                  waiting: busy,
+                  onRestore: join,
+                ),
               if (waiting) const LinearProgressIndicator(),
               if (book.syncError != null || blocked)
                 Panel(
@@ -312,8 +453,8 @@ class _SyncPageState extends State<SyncPage> {
                         Icons.add,
                         t('Create vault', 'Создать хранилище'),
                         t(
-                          'Create an encrypted vault and enable automatic sync? Passwords and keys are excluded by default. Keep the recovery key private.',
-                          'Создать зашифрованное хранилище и включить автосинхронизацию? По умолчанию пароли и ключи остаются на устройстве. Сохраните ключ восстановления в надёжном месте.',
+                          'Create an encrypted vault on veyshell.tech and enable automatic sync? Passwords and keys are excluded by default. Keep the recovery key private.',
+                          'Создать зашифрованное хранилище на veyshell.tech и включить автосинхронизацию? По умолчанию пароли и ключи остаются на устройстве. Сохраните ключ восстановления в надёжном месте.',
                         ),
                         () async => reveal(await book.createVault()),
                         t('Vault created.', 'Хранилище создано.'),
@@ -324,6 +465,13 @@ class _SyncPageState extends State<SyncPage> {
                         icon: const Icon(Icons.link),
                         label: Text(t('Link with key', 'Подключить по ключу')),
                       ),
+                      TextButton.icon(
+                        onPressed: waiting ? null : createPrivate,
+                        icon: const Icon(Icons.dns_outlined),
+                        label: Text(
+                          t('Create on my server', 'Создать на своём сервере'),
+                        ),
+                      ),
                       if (!book.canJoin)
                         Text(
                           t(
@@ -332,7 +480,34 @@ class _SyncPageState extends State<SyncPage> {
                           ),
                         ),
                     ] else ...[
-                      if (book.revision == 0)
+                      if (book.selfHost case final host?) ...[
+                        Text(
+                          t('Self-hosted vault', 'Своё хранилище'),
+                          style: Theme.of(context).textTheme.titleMedium,
+                        ),
+                        Text(
+                          'https://$host',
+                          textDirection: TextDirection.ltr,
+                          style: TextStyle(color: context.colors.primary),
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          t(
+                            'Keep your recovery key. Google recovery is unavailable for self-hosted vaults.',
+                            'Сохраните ключ восстановления. Для своего сервера восстановление через Google недоступно.',
+                          ),
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                        const Divider(),
+                      ],
+                      if (book.revision == 0 && book.selfHost != null)
+                        Text(
+                          t(
+                            'Creation unconfirmed. Download to check. If the vault is missing, unlink and create it again with the setup code.',
+                            'Создание не подтверждено. Проверьте копию загрузкой. Если её нет, отключите устройство и создайте хранилище ещё раз по коду настройки.',
+                          ),
+                        )
+                      else if (book.revision == 0)
                         Text(
                           t(
                             'Vault creation unconfirmed. Retry upload or download the list.',

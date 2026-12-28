@@ -9,14 +9,17 @@ private enum VeyScanEvent {
 // No URL handlers, clipboard or file imports. Only a QR seen in this camera
 // session can produce a pairing request. Do not normalize/percent-decode text.
 private func veyScannedKey(_ text: String) -> String? {
-    let prefix = "veyshell:link:vs1."
-    let bytes = text.utf8
-    guard bytes.count == prefix.utf8.count + 43, bytes.starts(with: prefix.utf8),
-          bytes.suffix(43).allSatisfy({ byte in
-              (65...90).contains(byte) || (97...122).contains(byte) ||
-              (48...57).contains(byte) || byte == 45 || byte == 95
-          }) else { return nil }
-    return "vs1." + String(text.suffix(43))
+    let prefix = "veyshell:link:"
+    guard text.utf8.starts(with: prefix.utf8), text.utf8.count <= prefix.utf8.count + 175 else { return nil }
+    let code = String(text.dropFirst(prefix.count))
+    return veyKeyShape(code) ? code : nil
+}
+
+// Fast input filter. Dart validates the full authority and key before use.
+private func veyKeyShape(_ code: String) -> Bool {
+    code.utf8.count <= 175 && code.range(
+        of: #"\A(?:vs1|vsh1\.[a-z0-9.-]{1,120}(?::[0-9]{1,5})?)\.[A-Za-z0-9_-]{43}\z"#,
+        options: .regularExpression) != nil
 }
 
 private final class VeyCameraLayer: UIView {

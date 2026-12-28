@@ -18,7 +18,9 @@ use zeroize::Zeroizing;
 
 mod modal;
 pub use modal::challenge;
-pub(crate) use modal::{account_passphrase, offer_update, progress, recovery_key, wrap_text};
+pub(crate) use modal::{
+    account_passphrase, offer_update, progress, recovery_key, setup_code, wrap_text,
+};
 
 pub struct Fields {
     pub ids: [HWND; 6],
@@ -373,17 +375,11 @@ pub fn copy(owner: HWND, text: &str) -> Result<()> {
 /// Publish only after Windows accepts the history/cloud exclusion format.
 /// The expiry worker retains a sequence number, never the recovery key.
 pub fn copy_sync_key(owner: HWND, key: &str) -> Result<()> {
-    let Some(code) = key.strip_prefix("vs1.") else {
-        return Err(E_INVALIDARG.into());
-    };
-    if code.len() != 43
-        || !code
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b))
-    {
+    if crate::sync_api::vault_id(key).is_err() {
         return Err(E_INVALIDARG.into());
     }
-    let mut text = Zeroizing::new([0u16; 48]);
+    // Both supported recovery formats are strictly ASCII.
+    let mut text = Zeroizing::new(vec![0u16; key.len() + 1]);
     for (out, ch) in text.iter_mut().zip(key.encode_utf16()) {
         *out = ch;
     }

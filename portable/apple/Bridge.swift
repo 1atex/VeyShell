@@ -33,6 +33,7 @@ final class VeyModel: ObservableObject {
     @Published var googleError = ""
     @Published var canJoin = false
     @Published var linked = false
+    @Published var selfHost: String?
     @Published var revision = 0
     @Published var dirty = false
     @Published var syncPage = false
@@ -97,6 +98,7 @@ final class VeyModel: ObservableObject {
         syncConflict = data["syncConflict"] as? Bool == true
         syncError = data["syncError"] as? String
         autoBusy = data["autoBusy"] as? Bool == true
+        selfHost = data["selfHost"] as? String
         linked = data["linked"] as? Bool == true
         revision = data["revision"] as? Int ?? 0
         dirty = data["dirty"] as? Bool == true

@@ -126,7 +126,7 @@ mod tests {
     use super::*;
     #[test]
     fn protected_record_has_valid_key_and_counter() {
-        let key = sync_api::new_key();
+        let key = sync_api::new_key(None);
         let input = |rev: &str| format!("{}|{rev}", key.as_str());
         assert_eq!(Link::decode(&input("18")).unwrap().revision, 18);
         assert!(!Link::decode(&input("18")).unwrap().auto);

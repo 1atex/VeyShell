@@ -13,13 +13,16 @@ struct VeySync: View {
     }
 
     private enum KeySheet: String, Identifiable {
-        case enter, show, scan, restored
+        case enter, show, scan, restored, setup, verify
         var id: String { rawValue }
     }
 
     @State private var pending: Operation?
     @State private var sheet: KeySheet?
     @State private var key = ""
+    @State private var creatingPrivate = false
+    @State private var destination = ""
+    @State private var approved = false
     @State private var scanOptions = false
     @State private var scanSecrets = false
     @State private var copied = false
@@ -73,7 +76,7 @@ struct VeySync: View {
                         .font(.subheadline).padding(14).frame(maxWidth: .infinity, alignment: .leading)
                         .background(accent.opacity(0.13), in: RoundedRectangle(cornerRadius: 18))
                 }
-                account
+                if model.selfHost == nil { account }
                 if model.linked {
                     linked
                 } else {
@@ -109,8 +112,10 @@ struct VeySync: View {
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
             password = ""; repeated = ""
             // Close a revealed key before the app switcher takes its snapshot.
-            if sheet == .show || sheet == .enter || sheet == .restored {
+            if sheet != .scan {
                 key = ""
+                approved = false
+                joinRequested = false
                 sheet = nil
             }
         }
@@ -292,7 +297,12 @@ struct VeySync: View {
                 Text(tr("Create an encrypted vault and save the recovery key to connect your other devices.",
                         "Создайте зашифрованное хранилище и сохраните ключ для подключения других устройств."))
                     .font(.subheadline).foregroundColor(muted)
-                action(.create, "plus", primary: !model.canJoin)
+                action(.create, "icloud", primary: !model.canJoin)
+                control(tr("Create on my server", "Создать на своём сервере"), "server.rack") {
+                    key = ""
+                    replace = false
+                    sheet = .setup
+                }
             }
             .padding(18).background(panel, in: RoundedRectangle(cornerRadius: 20))
         }
@@ -307,18 +317,23 @@ struct VeySync: View {
             return tr("Use the previous vault’s recovery key to reconnect this list.",
                       "Для повторного подключения списка введите ключ прежнего хранилища.")
         }
-        return tr("Open Sync on another device and show its QR code. Scanning links your server list immediately.",
-                  "На другом устройстве откройте синхронизацию и покажите QR-код. После сканирования список серверов загрузится сразу.")
+        return tr("Open Sync on your other device and show its QR code. For a self-hosted vault, check the address before connecting.",
+                  "Откройте синхронизацию на другом устройстве и покажите QR-код. Для своего сервера подтвердите адрес перед подключением.")
     }
 
     private var linked: some View {
         VStack(alignment: .leading, spacing: 16) {
             VStack(alignment: .leading, spacing: 12) {
-                Label(tr("Vault linked", "Хранилище подключено"), systemImage: "lock.icloud.fill")
+                Label(tr("Vault linked", "Хранилище подключено"), systemImage: model.selfHost == nil ? "lock.icloud.fill" : "server.rack")
                     .font(.headline).foregroundColor(accent)
+                Text(verbatim: model.selfHost ?? "veyshell.tech")
+                    .font(.system(.subheadline, design: .monospaced)).foregroundColor(muted)
                 if model.revision == 0 {
-                    Text(tr("Creation unconfirmed. Retry upload or download the list.",
-                            "Создание не подтверждено. Повторите отправку или скачайте список."))
+                    Text(model.selfHost == nil
+                        ? tr("Creation unconfirmed. Retry upload or download the list.",
+                             "Создание не подтверждено. Повторите отправку или скачайте список.")
+                        : tr("Download the list to check whether the vault was created. If missing, unlink and create it again with the setup code.",
+                             "Скачайте список для проверки. Если хранилища нет, отключите устройство и создайте хранилище заново с кодом настройки."))
                         .foregroundColor(warning)
                 } else {
                     Text(tr("Revision ", "Версия ") + String(model.revision) + " · " +
@@ -400,7 +415,7 @@ struct VeySync: View {
         case .enableSecrets: return tr("Allow credential sync", "Синхронизировать пароли и ключи")
         case .disableSecrets: return tr("Stop credential sync", "Отключить передачу паролей и ключей")
         case .enableAuto: return tr("Enable automatic sync", "Включить автосинхронизацию")
-        case .create: return tr("Create vault", "Создать хранилище")
+        case .create: return tr("Create on veyshell.tech", "Создать на veyshell.tech")
         case .push: return tr("Upload list", "Отправить список")
         case .overwrite: return tr("Keep this device’s copy", "Оставить данные устройства")
         case .pull:
@@ -458,7 +473,7 @@ struct VeySync: View {
         return Alert(title: label, message: Text(message), primaryButton: button, secondaryButton: .cancel(Text(cancel)))
     }
 
-    private func run(_ op: Operation) {
+    private func run(_ op: Operation, setup: String? = nil, host: String? = nil) {
         status = nil
         var method = op.rawValue
         var args: [String: Any] = [:]
@@ -482,7 +497,12 @@ struct VeySync: View {
             method = "push"
             args["force"] = true
         case .pull: args["discardLocal"] = true
-        case .create: args["enabled"] = withSecrets
+        case .create:
+            args["enabled"] = withSecrets
+            if let setup, let host {
+                args["setup"] = setup
+                args["approvedHost"] = host
+            }
         default: break
         }
         model.call(method, args) { result in
@@ -506,8 +526,10 @@ struct VeySync: View {
     private func keyPanel(_ mode: KeySheet) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                Image(systemName: "key.fill").font(.title).foregroundColor(accent)
-                Text(recovery).font(.title2.bold())
+                Image(systemName: mode == .setup || mode == .verify ? "server.rack" : "key.fill")
+                    .font(.title).foregroundColor(accent)
+                Text(mode == .setup || mode == .verify ? tr("Self-hosted sync", "Свой сервер") : recovery)
+                    .font(.title2.bold())
                 if mode == .show {
                     VeyCodeImage(key: key)
                         .accessibilityLabel(tr("Private VeyShell QR code", "Личный QR-код VeyShell"))
@@ -528,6 +550,10 @@ struct VeySync: View {
                         Text(tr("Copied on this device only.", "Скопировано только на этом устройстве."))
                             .font(.footnote).foregroundColor(muted)
                     }
+                } else if mode == .setup {
+                    setupEntry
+                } else if mode == .verify {
+                    verifyServer
                 } else if mode == .restored {
                     Label(tr("Key unlocked", "Ключ разблокирован"), systemImage: "lock.open.fill")
                         .foregroundColor(accent)
@@ -559,15 +585,14 @@ struct VeySync: View {
     }
 
     private var entry: some View {
-        let valid = key.trimmingCharacters(in: .whitespacesAndNewlines)
-            .range(of: #"^vs1\.[a-zA-Z0-9_-]{43}$"#, options: .regularExpression) != nil
+        let valid = veyKeyShape(key.trimmingCharacters(in: .whitespacesAndNewlines))
         return VStack(alignment: .leading, spacing: 16) {
             Text(tr("Enter the key from your other device to download its server list and turn on automatic sync.",
                     "Введите ключ с другого устройства, чтобы скачать список серверов и включить автосинхронизацию."))
             if withSecrets {
                 Text(access).font(.footnote).foregroundColor(warning)
             }
-            SecureField("vs1.…", text: $key)
+            SecureField("vs1.… / vsh1.…", text: $key)
                 .textInputAutocapitalization(.never).disableAutocorrection(true)
                 .keyboardType(.asciiCapable).privacySensitive().accessibilityLabel(Text(recovery))
                 .padding(16).background(panel, in: RoundedRectangle(cornerRadius: 16))
@@ -584,17 +609,78 @@ struct VeySync: View {
         }
     }
 
-    private func requestJoin() {
+    private var setupEntry: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text(tr("Paste the setup code from your server to create a new vault. To link an existing vault, use its QR code or recovery key instead.",
+                    "Для нового хранилища вставьте код настройки с вашего сервера. Для подключения к существующему используйте QR-код или ключ восстановления."))
+            SecureField("sync.example.org#…", text: $key)
+                .textInputAutocapitalization(.never).disableAutocorrection(true)
+                .keyboardType(.asciiCapable).privacySensitive()
+                .accessibilityLabel(Text(tr("Setup code", "Код настройки")))
+                .padding(16).background(panel, in: RoundedRectangle(cornerRadius: 16))
+            Text(tr("This code can create vaults. Keep it private. VeyShell does not save it.",
+                    "С этим кодом можно создавать хранилища. Храните его в секрете. VeyShell код не сохраняет."))
+                .font(.footnote).foregroundColor(muted)
+            control(tr("Check address", "Проверить адрес"), "arrow.right", primary: true) {
+                requestJoin(creating: true)
+            }.disabled(key.isEmpty)
+        }
+    }
+
+    private var verifyServer: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text(verbatim: "https://" + destination)
+                .font(.system(.body, design: .monospaced)).fixedSize(horizontal: false, vertical: true)
+                .padding(16).frame(maxWidth: .infinity, alignment: .leading)
+                .background(panel, in: RoundedRectangle(cornerRadius: 16))
+            Text(creatingPrivate
+                ? tr("Create a vault on this server and upload the encrypted list? Save the recovery key. Google recovery is unavailable.",
+                     "Создать хранилище на этом сервере и отправить зашифрованный список? Сохраните ключ восстановления. Восстановление через Google недоступно.")
+                : tr("Only continue if you trust this server and the person who created the vault. This downloads their list and enables automatic sync.",
+                     "Продолжайте, только если доверяете серверу и владельцу хранилища. Приложение загрузит список и включит автообмен."))
+            Text(withSecrets ? access : tr("Only server profiles will sync.", "Передаются только профили серверов."))
+                .font(.footnote).foregroundColor(withSecrets ? warning : muted)
+            control(creatingPrivate ? tr("Create vault", "Создать хранилище") : tr("Connect", "Подключить"),
+                    "lock.fill", primary: true) {
+                approved = true
+                sheet = nil
+            }
+        }
+    }
+
+    private func requestJoin(creating: Bool = false) {
+        creatingPrivate = creating
         joinRequested = true
         sheet = nil
     }
 
     private func finishSheet() {
-        defer { key = ""; joinRequested = false; confirmReplace = false }
-        guard joinRequested, model.canJoin, !key.isEmpty, UIApplication.shared.applicationState == .active else { return }
+        let value = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        let review = joinRequested
+        let host = approved ? destination : ""
+        key = ""; joinRequested = false; confirmReplace = false
+        approved = false; destination = ""
+        guard !value.isEmpty, model.syncPage, !model.linked,
+              UIApplication.shared.applicationState == .active else { return }
+        if review && (creatingPrivate || value.hasPrefix("vsh1.")) {
+            model.call("inspectServer", ["creating": creatingPrivate, "value": value]) { result in
+                guard let address = result as? String, !address.isEmpty, model.syncPage,
+                      UIApplication.shared.applicationState == .active else { return }
+                key = value
+                destination = address
+                sheet = .verify
+            }
+            return
+        }
+        if creatingPrivate && !host.isEmpty {
+            run(.create, setup: value, host: host)
+            return
+        }
+        guard model.canJoin, review || !host.isEmpty else { return }
         status = nil
-        model.call("join", ["key": key.trimmingCharacters(in: .whitespacesAndNewlines),
-                            "replaceDetached": replace, "enabled": withSecrets]) { _ in
+        var args: [String: Any] = ["key": value, "replaceDetached": replace, "enabled": withSecrets]
+        if !host.isEmpty { args["approvedHost"] = host }
+        model.call("join", args) { _ in
             model.justLinked = true
             model.syncPage = false
         }

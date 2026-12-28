@@ -1,0 +1,32 @@
+{
+	admin off
+	persist_config off
+	# Request logs are off. Do not log request headers on upstream errors either.
+	log default {
+		exclude http
+	}
+	servers {
+		protocols h1 h2
+		max_header_size 16KB
+		timeouts {
+			read_header 10s
+			read_body 30s
+			write 50s
+			idle 30s
+		}
+	}
+}
+
+{$SYNC_HOST} {
+	@vault path /sync/v1/vault/* /healthz
+	handle @vault {
+		request_body {
+			max_size 1048576
+		}
+		reverse_proxy vault:18467 {
+			header_up X-Real-IP {remote_host}
+			header_up -Cookie
+		}
+	}
+	respond 404
+}

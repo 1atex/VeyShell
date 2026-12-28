@@ -1,0 +1,51 @@
+name: veyshell-sync
+services:
+  vault:
+    build: .
+    environment:
+      SYNC_HOST: ${SYNC_HOST:?Run sh setup.sh with your DNS name}
+    volumes:
+      - vault-state:/state
+    networks: [private]
+    read_only: true
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    stop_grace_period: 50s
+    restart: unless-stopped
+    mem_limit: 192m
+    pids_limit: 96
+    logging:
+      driver: none
+
+  caddy:
+    image: caddy:2-alpine
+    environment:
+      SYNC_HOST: ${SYNC_HOST:?Run sh setup.sh with your DNS name}
+    depends_on: [vault]
+    networks: [public, private]
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - certificates:/data
+    tmpfs:
+      - /config
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    read_only: true
+    restart: unless-stopped
+    logging:
+      driver: local
+      options:
+        max-size: "5m"
+        max-file: "2"
+
+networks:
+  public:
+  private:
+    internal: true
+volumes:
+  vault-state:
+  certificates:

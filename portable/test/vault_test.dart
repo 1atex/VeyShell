@@ -30,6 +30,7 @@ class Remote implements VaultTransport {
     String method, {
     int? expected,
     Uint8List? bytes,
+    String? creationToken,
   }) async {
     if (id != null && keys.id != id) throw const LibraryError('missing');
     if (method == 'GET') {

@@ -4,7 +4,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:qr/qr.dart';
 
-import '../models.dart';
+import '../vault.dart';
 import 'style.dart';
 
 Future<void> showPrivateDialog(
@@ -71,9 +71,7 @@ class _PrivateDialogState extends State<_PrivateDialog>
 }
 
 Future<void> showPairingCode(BuildContext context, String key) {
-  if (!RegExp(r'^vs1\.[A-Za-z0-9_-]{43}$').hasMatch(key)) {
-    throw const LibraryError('invalid');
-  }
+  recoveryHost(key);
   // Match apple/Scanner.swift. Never use a web view, URL or cloud image service.
   final qr = QrImage(
     QrCode(

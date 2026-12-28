@@ -18,6 +18,7 @@ import 'ui/servers.dart';
 import 'ui/style.dart';
 import 'ui/sync.dart';
 import 'ui/workspace.dart';
+import 'vault.dart' show parseSetup, recoveryHost;
 
 part 'apple.dart';
 

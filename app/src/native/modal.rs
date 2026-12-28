@@ -27,6 +27,10 @@ pub(crate) fn recovery_key(owner: HWND, text: &str) -> Option<Zeroizing<String>>
     show_inner(owner, text, MB_YESNO | MB_ICONQUESTION, Mode::Recovery).1
 }
 
+pub(crate) fn setup_code(owner: HWND, text: &str) -> Option<Zeroizing<String>> {
+    show_inner(owner, text, MB_YESNO | MB_ICONQUESTION, Mode::Setup).1
+}
+
 pub(crate) fn account_passphrase(owner: HWND, text: &str) -> Option<Zeroizing<String>> {
     show_inner(owner, text, MB_YESNO | MB_ICONQUESTION, Mode::Passphrase).1
 }
@@ -36,6 +40,7 @@ enum Mode<'a> {
     Plain,
     Secret,
     Recovery,
+    Setup,
     Update,
     Progress(&'a mut dyn FnMut() -> bool),
 }
@@ -74,7 +79,10 @@ fn show_inner(
         };
         let previous = GetFocus();
         let enabled = IsWindowEnabled(owner).as_bool();
-        let mut input = if matches!(mode, Mode::Secret | Mode::Recovery | Mode::Passphrase) {
+        let mut input = if matches!(
+            mode,
+            Mode::Secret | Mode::Recovery | Mode::Passphrase | Mode::Setup
+        ) {
             let Ok(child) = CreateWindowExW(
                 Default::default(),
                 w!("EDIT"),
@@ -264,7 +272,7 @@ fn run(
                     } else {
                         tr!("Обновить")
                     }
-                } else if matches!(mode, Mode::Passphrase) {
+                } else if matches!(mode, Mode::Passphrase | Mode::Setup) {
                     tr!("Продолжить")
                 } else if matches!(mode, Mode::Recovery) {
                     tr!("Сверить")

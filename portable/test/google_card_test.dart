@@ -7,7 +7,7 @@ import 'package:veyshell/ui/sync.dart';
 import 'vault_test.dart' show Memory, Remote;
 
 const phrase = 'test phrase for demo';
-const key = 'opaque-key-for-test-only';
+const key = 'vs1.AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8';
 
 class _Account extends GoogleAccount {
   bool backup = false;
@@ -61,6 +61,7 @@ class _Book extends HostLibrary {
   Future<void> joinVault(
     String value, {
     bool replaceDetached = false,
+    String? approvedHost,
     bool share = false,
   }) async {
     if (value == key) joined = share;

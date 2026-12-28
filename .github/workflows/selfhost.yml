@@ -1,0 +1,53 @@
+name: Self-hosted sync
+on:
+  workflow_dispatch:
+  push:
+    paths: ['selfhost/**', 'portable/lib/vault.dart', 'portable/test/selfhost_loopback.dart', '.github/workflows/selfhost.yml']
+  pull_request:
+    paths: ['selfhost/**', 'portable/lib/vault.dart', 'portable/test/selfhost_loopback.dart', '.github/workflows/selfhost.yml']
+permissions:
+  contents: read
+jobs:
+  vault:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version: '1.26.x'
+          cache: false
+      - name: Check vault and storage
+        working-directory: selfhost
+        run: |
+          go vet ./...
+          go test -race ./...
+          sh -n setup.sh
+      - uses: subosito/flutter-action@835556bdbcaad4a6dc140fd68af2662b10a53df4
+        with:
+          flutter-version: '3.50.4'
+          channel: stable
+      - name: Prepare the portable client
+        working-directory: portable
+        run: flutter pub get --enforce-lockfile
+      - name: Run the client against the private TLS stack
+        shell: bash
+        run: |
+          set -euo pipefail
+          export COMPOSE_PROJECT_NAME="vstest${GITHUB_RUN_ID}"
+          cp -r selfhost "$RUNNER_TEMP/fixture"
+          cd "$RUNNER_TEMP/fixture"
+          sed -i '/^{$/a\    skip_install_trust' Caddyfile
+          sed -i '/^{\$SYNC_HOST} {/a\    tls internal' Caddyfile
+          sed -i '/"80:80"/d;s/"443:443"/"127.0.0.1:18443:443"/' compose.yaml
+          grep -q 'tls internal' Caddyfile
+          trap 'docker compose down -v' EXIT
+          sh setup.sh sync.example.test
+          for i in {1..30}; do
+            if docker compose cp caddy:/data/caddy/pki/authorities/local/root.crt ./root.crt 2>/dev/null; then break; fi
+            sleep 1
+          done
+          curl --retry 5 --retry-connrefused --cacert root.crt --resolve sync.example.test:18443:127.0.0.1 -fsS https://sync.example.test:18443/healthz
+          docker compose run --rm --no-deps -T vault show | (cd "$GITHUB_WORKSPACE/portable"; dart test/selfhost_loopback.dart "$RUNNER_TEMP/fixture/root.crt")

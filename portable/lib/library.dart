@@ -120,6 +120,7 @@ class HostLibrary extends ChangeNotifier {
   bool _dirty = false, _busy = false, _ready = false;
   bool get dirty => _dirty;
   bool get linked => _code != null;
+  String? get selfHost => _code == null ? null : recoveryHost(_code!);
   int get revision => _revision;
   String _palette = 'mint';
   String get palette => _palette;
@@ -223,8 +224,10 @@ class HostLibrary extends ChangeNotifier {
       }
       validateHosts(records.values.map((e) => e.host).toList());
     }
+    final storedCode = data?['code'] as String?;
+    if (storedCode != null) recoveryHost(storedCode);
     _entries = records;
-    _code = data?['code'];
+    _code = storedCode;
     _detachedId = data?['detachedId'];
     _lastRevision = data?['lastRevision'] ?? 0;
     _revision = data?['revision'] ?? 0;
@@ -260,6 +263,7 @@ class HostLibrary extends ChangeNotifier {
     int rev,
     bool changed, {
     String? detach,
+    int? detachRevision,
     String? color,
     String? appearance,
     bool? compact,
@@ -278,7 +282,7 @@ class HostLibrary extends ChangeNotifier {
         ? 0
         : detach == null
         ? _lastRevision
-        : revision;
+        : detachRevision ?? revision;
     validateHosts(entries.values.map((e) => e.host).toList());
     final settings = (
       palette: color ?? palette,
@@ -470,9 +474,18 @@ class HostLibrary extends ChangeNotifier {
   Map<String, Credentials> get _credentials =>
       _entries.map((id, e) => MapEntry(id, e.credentials));
 
-  Future<String> createVault({bool share = false}) => _run(() async {
+  Future<String> createVault({
+    bool share = false,
+    String? setup,
+    String? approvedHost,
+  }) => _run(() async {
     if (linked) throw const LibraryError('conflict');
-    final code = newRecoveryKey();
+    final private = setup == null ? null : parseSetup(setup);
+    if (private?.authority != approvedHost)
+      throw const LibraryError('selfHost');
+    final code = private == null
+        ? newRecoveryKey()
+        : 'vsh1.$approvedHost.' + encodeKey(randomBytes(32));
     final k = await VaultKeys.derive(code);
     final blob = await k.encrypt(
       hosts,
@@ -480,6 +493,8 @@ class HostLibrary extends ChangeNotifier {
       secrets: share ? _credentials : null,
     );
     // Persist the only recovery key before starting the network write.
+    final previous = _detachedId;
+    final previousRevision = _lastRevision;
     await _commit(
       _entries,
       code,
@@ -491,8 +506,29 @@ class HostLibrary extends ChangeNotifier {
       reset: true,
     );
     try {
-      await _transport.request(k, 'PUT', expected: 0, bytes: blob);
+      await _transport.request(
+        k,
+        'PUT',
+        expected: 0,
+        bytes: blob,
+        creationToken: private?.token,
+      );
       await _commit(_entries, code, 1, false, hasSecrets: share);
+    } on LibraryError catch (err) {
+      // These responses explicitly reject the creation. On ambiguous failures,
+      // keep the recovery key so a completed PUT can still be fetched.
+      if (private != null &&
+          const {'selfHost', 'rateLimit', 'tooLarge'}.contains(err.code)) {
+        await _commit(
+          _entries,
+          null,
+          0,
+          false,
+          detach: previous,
+          detachRevision: previousRevision,
+        );
+      }
+      rethrow;
     } finally {
       _schedule(periodic: true);
     }
@@ -503,10 +539,13 @@ class HostLibrary extends ChangeNotifier {
     String key, {
     bool replaceDetached = false,
     bool share = false,
+    String? approvedHost,
   }) => _run(() async {
     if (!canJoin || (_entries.isNotEmpty && !replaceDetached))
       throw const LibraryError('notEmpty');
     final code = key.trim();
+    if (recoveryHost(code) != approvedHost)
+      throw const LibraryError('selfHost');
     final keys = await VaultKeys.derive(code);
     if (_entries.isNotEmpty && keys.id != _detachedId) {
       throw const LibraryError('notEmpty');
@@ -593,7 +632,7 @@ class HostLibrary extends ChangeNotifier {
     if (autoBusy) throw const LibraryError('busy');
     final keys = await VaultKeys.derive(_linkedCode);
     var expected = revision;
-    if (revision > 0 || syncConflict) {
+    if (revision > 0 || syncConflict || keys.selfHost != null) {
       final (rev, snapshot) = await _read(keys);
       if (snapshot.secrets != null && !syncSecrets) {
         throw const LibraryError('secretsRequired');
@@ -639,7 +678,9 @@ class HostLibrary extends ChangeNotifier {
     try {
       final keys = await VaultKeys.derive(code);
       if (stale()) return;
-      if (expected > 0) {
+      // The setup token is never saved or replayed. A lost initial response
+      // can only be resolved by checking for the existing encrypted vault.
+      if (expected > 0 || keys.selfHost != null) {
         final (rev, snapshot) = await _read(keys);
         if (stale()) return;
         if (rev != expected || _secretReview) {

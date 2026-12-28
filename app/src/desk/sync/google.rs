@@ -167,7 +167,9 @@ fn cipher(passphrase: &str, salt: &[u8]) -> Result<aead::LessSafeKey, String> {
 }
 const AAD: &[u8] = b"VeyShell account v1";
 fn seal(passphrase: &str, key: &str) -> Result<String, String> {
-    sync_api::vault_id(key)?;
+    if sync_api::private_host(key)?.is_some() {
+        return Err(failed());
+    }
     let mut prefix = [0u8; 28];
     getrandom::fill(&mut prefix).map_err(|_| failed())?;
     let nonce = aead::Nonce::try_assume_unique_for_key(&prefix[16..]).map_err(|_| failed())?;
@@ -196,6 +198,12 @@ fn open(passphrase: &str, backup: &str) -> Result<Zeroizing<String>, String> {
 mod tests {
     use super::*;
     #[test]
+    fn private_keys_are_never_backed_up_through_google() {
+        let key = format!("vsh1.sync.example.org.{}", "A".repeat(43));
+        assert!(sync_api::vault_id(&key).is_ok());
+        assert!(seal("demo-passphrase", &key).is_err());
+    }
+    #[test]
     fn compatible_with_portable() {
         let fixture = "AAECAwQFBgcICQoLDA0ODwABAgMEBQYHCAkKC2whJd6lDZQUo3oPpzYjt9B2zVB5Y73ae4YFOqcw7BFeWhWaY6EgwO8O5WQeCoViZM3ryGFK0dOPjWjf28sbRQ";
         assert_eq!(
@@ -203,7 +211,7 @@ mod tests {
             format!("vs1.{}", "A".repeat(43))
         );
         assert!(open("wrong-password", fixture).is_err());
-        let key = sync_api::new_key();
+        let key = sync_api::new_key(None);
         let blob = seal("пример пароля для теста", &key).unwrap();
         assert_eq!(*open("пример пароля для теста", &blob).unwrap(), *key);
     }

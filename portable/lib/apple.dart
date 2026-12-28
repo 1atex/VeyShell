@@ -16,6 +16,7 @@ extension _AppleHome on _HomeState {
       'revision': book.revision,
       'canJoin': book.canJoin,
       'linked': book.linked,
+      'selfHost': book.selfHost,
       'palette': book.palette,
       'appearance': book.appearance,
       'compact': book.compact,
@@ -55,6 +56,12 @@ extension _AppleHome on _HomeState {
     final id = a['id'] as String? ?? '';
     Host existing() => book.hosts.firstWhere((h) => h.id == id);
     try {
+      if (book.selfHost != null &&
+          call.method.startsWith('google') &&
+          call.method != 'googleCancel' &&
+          call.method != 'googleLogout') {
+        throw const LibraryError('selfHost');
+      }
       switch (call.method) {
         case 'connect':
           await _connect(existing(), a['sftp'] == true);
@@ -116,13 +123,25 @@ extension _AppleHome on _HomeState {
         case 'syncNow':
           await book.syncNow();
           break;
+        case 'inspectServer':
+          // Parse locally. Only the canonical hostname can reach the confirmation.
+          return a['creating'] == true
+              ? parseSetup(a['value'] as String).authority
+              : recoveryHost(a['value'] as String);
         case 'create':
-          return await book.createVault(share: a['enabled'] == true);
+          if (a['approvedHost'] != null) googleAccount.cancel();
+          return await book.createVault(
+            share: a['enabled'] == true,
+            setup: a['setup'] as String?,
+            approvedHost: a['approvedHost'] as String?,
+          );
         case 'reveal':
           return await book.recoveryKey();
         case 'join':
+          if (a['approvedHost'] != null) googleAccount.cancel();
           await book.joinVault(
             a['key'] as String,
+            approvedHost: a['approvedHost'] as String?,
             replaceDetached: a['replaceDetached'] == true,
             share: a['enabled'] == true,
           );

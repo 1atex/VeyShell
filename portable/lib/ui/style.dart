@@ -53,6 +53,10 @@ extension Labels on BuildContext {
         'Vault creation limit reached. Retry the upload in an hour.',
         'Достигнут лимит создания хранилищ. Повторите отправку через час.',
       ),
+      'selfHost' => tr(
+        'Check the sync server address and setup code.',
+        'Проверьте адрес сервера синхронизации и код настройки.',
+      ),
       'offline' => tr(
         'Cannot reach the sync server.',
         'Сервер синхронизации недоступен.',

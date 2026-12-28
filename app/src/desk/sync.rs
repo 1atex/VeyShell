@@ -27,6 +27,8 @@ pub enum Command {
     ToggleSecrets,
     ShowCode,
     Create,
+    CreatePrivate,
+    ServerDetails,
     LinkDevice,
     Pull,
     Push,
@@ -110,6 +112,7 @@ use view::Code;
 
 pub(super) struct View {
     current: Option<(String, u64)>,
+    private_host: Option<String>,
     auto: bool,
     secrets: bool,
     manage: bool,
@@ -120,6 +123,7 @@ impl Default for View {
     fn default() -> Self {
         Self {
             current: None,
+            private_host: None,
             auto: true,
             secrets: false,
             manage: false,
@@ -139,6 +143,13 @@ impl View {
 
     fn refresh(&mut self, link: Option<&Link>) -> Result<(), String> {
         self.current = link.map(Link::identity).transpose()?;
+        self.private_host = link
+            .map(|l| sync_api::private_host(&l.key))
+            .transpose()?
+            .flatten();
+        if self.private_host.is_some() {
+            self.session = None;
+        }
         if let Some(l) = link {
             self.auto = l.auto;
             self.secrets = l.secrets;
@@ -155,6 +166,13 @@ fn consent(hwnd: HWND) -> bool {
             "Синхронизировать данные входа?\n\nВ зашифрованную копию войдут сохранённые пароли, привязанные ключи OpenSSH (включая файлы на диске) и сохранённые парольные фразы. Любой, у кого есть QR-код или ключ восстановления, получит к ним доступ."
         ),
     )
+}
+
+fn setup_code(hwnd: HWND) -> Result<Option<sync_api::Setup>, String> {
+    native::setup_code(
+        hwnd,
+        tr!("Вставьте строку настройки с вашего сервера в формате sync.example.org#токен.\n\nТокен нужен только для создания. VeyShell не сохранит его на ПК."),
+    ).map(|text| sync_api::Setup::parse(&text)).transpose()
 }
 
 enum Import {
@@ -179,12 +197,26 @@ impl Workspace {
             }
             return;
         }
+        if op == Command::ServerDetails {
+            if let Some(host) = &self.desk.vault.private_host {
+                native::dialog(
+                    self.hwnd,
+                    &tr!(format!(
+                        "Свой сервер синхронизации\nhttps://{host}\n\nСохраните ключ восстановления в менеджере паролей. Для своего сервера резервная копия через Google недоступна."
+                    )),
+                    MB_ICONINFORMATION,
+                );
+            }
+            return;
+        }
         // Signing in may take several minutes. Do not lock the vault while the browser is open.
         if matches!(
             op,
             Command::GoogleLogin | Command::GoogleLogout | Command::GoogleRemove
         ) {
-            if let Err(message) = self.desk.vault.account_action(self.hwnd, op) {
+            if self.desk.vault.private_host.is_none()
+                && let Err(message) = self.desk.vault.account_action(self.hwnd, op)
+            {
                 native::dialog(self.hwnd, &message, MB_ICONWARNING);
             }
             return;
@@ -289,7 +321,7 @@ impl Workspace {
                     if !shared && revision == l.revision && preview.push == Changes::default() {
                         sync_secrets::export_explicit(&mut preview.upload)?;
                         self.book.check_sync(&preview).map_err(|e| e.to_string())?;
-                        self.send_profiles(store, l, preview.upload, revision)?;
+                        self.send_profiles(store, l, preview.upload, revision, None)?;
                         return Ok(None);
                     }
                 }
@@ -307,7 +339,7 @@ impl Workspace {
         if op == GoogleSave {
             let l = link
                 .as_ref()
-                .filter(|l| l.revision > 0)
+                .filter(|l| l.revision > 0 && ui.private_host.is_none())
                 .ok_or_else(conflict)?;
             ui.back_up_key(hwnd, &l.key)?;
             return Ok(None);
@@ -323,46 +355,71 @@ impl Workspace {
             baseline: String::new(),
         };
         let (mut link, joining) = match (op, link) {
-            (Create, None) => {
+            (Create | CreatePrivate, None) => {
+                let setup = if op == CreatePrivate {
+                    let Some(setup) = setup_code(hwnd)? else {
+                        return Ok(None);
+                    };
+                    Some(setup)
+                } else {
+                    None
+                };
                 let mut preview = self.book.sync_preview(&[]).map_err(|e| e.to_string())?;
+                let host = setup
+                    .as_ref()
+                    .map(sync_api::Setup::authority)
+                    .unwrap_or_else(|| "veyshell.tech".to_owned());
                 if !approve(
                     hwnd,
                     &tr!(format!(
-                        "Создать зашифрованное хранилище на veyshell.tech?\n\nСерверов · {local}\nСохраните ключ восстановления в менеджере паролей. Без него восстановить данные будет невозможно."
+                        "Создать зашифрованное хранилище?\nhttps://{host}\n\nСерверов · {local}\nСохраните ключ восстановления в менеджере паролей. Без него восстановить данные будет невозможно."
                     )),
                 ) {
                     return Ok(None);
                 }
-                let link = fresh(sync_api::new_key());
+                let link = fresh(sync_api::new_key(setup.as_ref()));
                 if link.secrets {
                     sync_secrets::export_explicit(&mut preview.upload)?;
                 }
                 self.book.check_sync(&preview).map_err(|e| e.to_string())?;
                 store.save(&link)?;
-                self.send_profiles(store, link, preview.upload, 0)?;
+                self.send_profiles(store, link, preview.upload, 0, setup)?;
                 return Ok(None);
             }
             (GoogleRestore, None) => {
                 let Some(key) = ui.restore_key(hwnd)? else {
                     return Ok(None);
                 };
-                sync_api::vault_id(&key)?;
+                if sync_api::private_host(&key)?.is_some() {
+                    return Err(conflict());
+                }
                 (fresh(key), true)
             }
             (LinkDevice, None) => {
                 let Some(key) = native::recovery_key(
                     hwnd,
                     tr!(
-                        "Введите ключ восстановления с другого устройства (vs1.…). Перед заменой списка вы увидите изменения."
+                        "Введите ключ восстановления с другого устройства (vs1.… или vsh1.…). Перед заменой списка вы увидите изменения."
                     ),
                 ) else {
                     return Ok(None);
                 };
                 let key = Zeroizing::new(key.trim().to_owned());
-                sync_api::vault_id(&key)?;
+                if let Some(host) = sync_api::private_host(&key)?
+                    && !approve(
+                        hwnd,
+                        &tr!(format!(
+                            "Подключиться к своему серверу?\nhttps://{host}\n\nПроверьте адрес. Продолжайте только с ключом, полученным с доверенного устройства."
+                        )),
+                    )
+                {
+                    return Ok(None);
+                }
                 (fresh(key), true)
             }
-            (Create | LinkDevice | GoogleRestore, Some(_)) | (_, None) => return Err(conflict()),
+            (Create | CreatePrivate | LinkDevice | GoogleRestore, Some(_)) | (_, None) => {
+                return Err(conflict());
+            }
             (_, Some(link)) => (link, false),
         };
         match op {
@@ -482,6 +539,16 @@ impl Workspace {
                 Import::Manual { joining },
             )?;
         } else {
+            // Failed first PUTs leave a revision-zero key in Credential Manager
+            // in case the server accepted the write but its response was lost.
+            let setup = if version == 0 && ui.private_host.is_some() {
+                let Some(setup) = setup_code(hwnd)? else {
+                    return Ok(None);
+                };
+                Some(setup)
+            } else {
+                None
+            };
             if link.secrets {
                 if !consent(hwnd) {
                     return Ok(None);
@@ -489,7 +556,7 @@ impl Workspace {
                 sync_secrets::export_explicit(&mut preview.upload)?;
             }
             self.book.check_sync(&preview).map_err(|e| e.to_string())?;
-            self.send_profiles(store, link, preview.upload, version)?;
+            self.send_profiles(store, link, preview.upload, version, setup)?;
         }
         self.desk.vault.manage = false;
         Ok(None)
@@ -579,11 +646,12 @@ impl Workspace {
         mut link: Link,
         upload: Vec<sync_api::Profile>,
         version: u64,
+        setup: Option<sync_api::Setup>,
     ) -> Result<(), String> {
         let key = link.key.clone();
         link.baseline = auto::digest(&upload)?;
         link.revision = run(self.hwnd, true, move || {
-            sync_api::put(&key, version, &upload, link.secrets)
+            sync_api::put(&key, version, &upload, link.secrets, setup.as_ref())
         })?
         .ok_or_else(conflict)?;
         store.save(&link)
