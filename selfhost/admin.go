@@ -115,9 +115,20 @@ func createToken(path string, rotate bool) error {
 const manifest = "manifest"
 
 func validRecord(raw []byte) bool {
-	return len(raw) >= headerSize+minBytes && len(raw) <= headerSize+maxBytes &&
-		string(raw[:4]) == magic && binary.BigEndian.Uint64(raw[4:12]) != 0 &&
-		int(binary.BigEndian.Uint32(raw[12:16])) == len(raw)-headerSize
+	if len(raw) < headerSize+minBytes || len(raw) > headerSize+maxBytes ||
+		binary.BigEndian.Uint64(raw[4:12]) == 0 ||
+		int(binary.BigEndian.Uint32(raw[12:16])) != len(raw)-headerSize {
+		return false
+	}
+	switch string(raw[:4]) {
+	case magic:
+		return true
+	case deviceMagic:
+		r := parseRoster(raw[headerSize:], len(raw)-headerSize)
+		return r != nil && bytes.Equal(r.hash(0), raw[16:headerSize])
+	default:
+		return false
+	}
 }
 
 func backup(dir string, w io.Writer) error {

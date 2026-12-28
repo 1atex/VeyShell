@@ -610,12 +610,12 @@ struct VeyHome: View {
             isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
             titleVisibility: .visible, presenting: removing) { host in
                 Button(model.tr("Delete", "Удалить"), role: .destructive) {
-                    model.call("remove", ["id": host.id])
+                    model.call("remove", host.profile)
                 }
                 Button(model.tr("Cancel", "Отмена"), role: .cancel) {}
             } message: { host in
-                Text(veyAddress(host) + "\n" + model.tr("This removes the profile and saved credentials on this device.",
-                    "Профиль и сохранённые данные входа будут удалены с этого устройства."))
+                Text(veyAddress(host) + "\n" + model.tr("The profile and saved credentials will be removed. Sync may also remove them on other devices.",
+                    "Профиль и данные входа будут удалены. При синхронизации они могут удалиться и на других устройствах."))
             }
     }
 
@@ -1052,7 +1052,7 @@ private struct VeyHostEditor: View {
             return
         }
         let name = fields.name.isEmpty ? String(fields.host.prefix(80)) : fields.name
-        model.call("save", ["id": original?.id ?? "", "name": name, "host": fields.host,
+        model.call("save", ["original": original?.profile ?? [:], "id": original?.id ?? "", "name": name, "host": fields.host,
                             "group": fields.group, "port": port, "user": fields.user]) { _ in
             onSave()
         }

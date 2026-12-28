@@ -1,7 +1,8 @@
 FROM golang:1.26-alpine AS builder
 WORKDIR /src
 COPY go.mod *.go ./
-RUN CGO_ENABLED=0 go test ./... && \
+RUN CGO_ENABLED=0 go vet ./... && \
+    CGO_ENABLED=0 go test ./... && \
     CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /vault . && \
     mkdir -m 0700 /state && mkdir -m 0700 /state/vaults
 

@@ -7,6 +7,8 @@ import 'package:cryptography/cryptography.dart';
 import 'package:dartssh2/dartssh2.dart' show SSHKeyPair;
 import 'models.dart';
 
+part 'devices.dart';
+
 const maxBlob = 1 << 20;
 const _domain = 'VeyShell sync v1';
 final _rng = Random.secure();
@@ -63,6 +65,7 @@ VaultSetup parseSetup(String input) {
 // null always means a valid legacy cloud key. A malformed private key must
 // fail closed, never retry against the cloud.
 String? recoveryHost(String code) {
+  if (isManagedKey(code)) return _parseManaged(code).host;
   if (code.length == 47 &&
       code.startsWith('vs1.') &&
       _encoded32.hasMatch(code.substring(4)))
@@ -147,10 +150,37 @@ void checkSecrets(List<Host> hosts, Map<String, Credentials> secrets) {
 class VaultKeys {
   final String id, token;
   final String? selfHost;
-  Uri get uri => Uri.https(selfHost ?? 'veyshell.tech', '/sync/v1/vault/$id');
+  final _DeviceKeys? _device;
+  final bool migrating;
+  bool get managed => _device != null;
+  bool get owner => _device?.owner ?? false;
+  String? get deviceTag => owner ? null : _device?.tag;
+  Uri get uri => Uri.https(
+    selfHost ?? 'veyshell.tech',
+    '/sync/${managed ? "v2" : "v1"}/vault/$id',
+  );
   final SecretKey _content;
-  VaultKeys._(this.id, this.token, this._content, this.selfHost);
+  VaultKeys._(
+    this.id,
+    this.token,
+    this._content,
+    this.selfHost, {
+    _DeviceKeys? device,
+    this.migrating = false,
+  }) : _device = device;
   static Future<VaultKeys> derive(String code) async {
+    if (isManagedKey(code)) {
+      final parsed = _parseManaged(code);
+      final device = _DeviceKeys(parsed);
+      final bearer = await device.bearer();
+      return VaultKeys._(
+        parsed.id,
+        bearer,
+        device.seed,
+        parsed.host,
+        device: device,
+      );
+    }
     final host = recoveryHost(code);
     final raw = base64Url.decode(code.substring(code.length - 43) + '=');
     final ikm = SecretKey(raw);
@@ -174,11 +204,65 @@ class VaultKeys {
     }
   }
 
+  String newOwnerKey() {
+    if (managed) throw const LibraryError('ownerOnly');
+    final scope = selfHost == null ? 'vs2' : 'vsh2.$selfHost';
+    return '$scope.$id.' + encodeKey(randomBytes(32));
+  }
+
+  // Only for the conditional PUT that retires the legacy credentials.
+  VaultKeys migrationFrom(VaultKeys old) {
+    if (!owner || old.managed || old.id != id || old.selfHost != selfHost) {
+      throw const LibraryError('invalid');
+    }
+    return VaultKeys._(
+      id,
+      old.token,
+      _content,
+      selfHost,
+      device: _device,
+      migrating: true,
+    );
+  }
+
+  List<DeviceEntry> get devices =>
+      _device?.devices ?? (throw const LibraryError('ownerOnly'));
+
+  Future<String> deviceCode(String tag) async {
+    if (!owner) throw const LibraryError('ownerOnly');
+    return _device!.deviceCode(tag);
+  }
+
+  Future<Uint8List> replaceDevices(
+    VaultSnapshot snapshot,
+    int revision,
+    List<DeviceEntry> list,
+  ) async {
+    if (!owner) throw const LibraryError('ownerOnly');
+    final data = _encode(snapshot.hosts, snapshot.secrets);
+    try {
+      return await _device!.rotate(data, revision, list);
+    } finally {
+      data.fillRange(0, data.length, 0);
+    }
+  }
+
   Future<Uint8List> encrypt(
     List<Host> hosts,
     int revision, {
     Map<String, Credentials>? secrets,
   }) async {
+    final data = _encode(hosts, secrets);
+    try {
+      if (managed) return await _device!.encrypt(data, revision);
+      if (data.length + 40 > maxBlob) throw const LibraryError('tooLarge');
+      return await seal(data, _content, '$_domain|$id|$revision');
+    } finally {
+      data.fillRange(0, data.length, 0);
+    }
+  }
+
+  Uint8List _encode(List<Host> hosts, Map<String, Credentials>? secrets) {
     validateHosts(hosts);
     if (secrets != null) checkSecrets(hosts, secrets);
     final data = utf8.encode(
@@ -193,12 +277,7 @@ class VaultKeys {
         ],
       }),
     );
-    try {
-      if (data.length + 40 > maxBlob) throw const LibraryError('tooLarge');
-      return await seal(data, _content, '$_domain|$id|$revision');
-    } finally {
-      data.fillRange(0, data.length, 0);
-    }
+    return data;
   }
 
   Future<List<Host>> decrypt(List<int> bytes, int revision) async =>
@@ -206,7 +285,12 @@ class VaultKeys {
 
   Future<VaultSnapshot> open(List<int> bytes, int revision) async {
     if (bytes.length > maxBlob) throw const LibraryError('tooLarge');
-    final data = await unseal(bytes, _content, '$_domain|$id|$revision');
+    final data = managed
+        ? await _device!.open(
+            bytes is Uint8List ? bytes : Uint8List.fromList(bytes),
+            revision,
+          )
+        : await unseal(bytes, _content, '$_domain|$id|$revision');
     try {
       final o = jsonDecode(utf8.decode(data)) as Map<String, dynamic>;
       final schema = o['schema'] as int;
@@ -268,6 +352,14 @@ class SyncTransport implements VaultTransport {
     Uint8List? bytes,
     String? creationToken,
   }) async {
+    if (keys.managed &&
+        (expected == 0 ||
+            (keys.migrating && (method != 'PUT' || expected == null)))) {
+      throw const LibraryError('invalid');
+    }
+    if (keys.managed && method == 'DELETE' && !keys.owner) {
+      throw const LibraryError('ownerOnly');
+    }
     final privateCreate =
         keys.selfHost != null && method == 'PUT' && expected == 0;
     if (privateCreate != (creationToken != null) ||
@@ -320,6 +412,12 @@ class SyncTransport implements VaultTransport {
       req.add(bytes);
     }
     final res = await req.close();
+    if (keys.migrating && const {404, 405, 501}.contains(res.statusCode)) {
+      throw const LibraryError('deviceServer');
+    }
+    if (keys.deviceTag != null && res.statusCode == 404) {
+      throw const LibraryError('revoked');
+    }
     if (creationToken != null &&
         (res.statusCode == 401 || res.statusCode == 403)) {
       throw _hostError;

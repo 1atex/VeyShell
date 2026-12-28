@@ -95,7 +95,7 @@ impl Ticket {
             || !r.email.contains('@')
             || r.email.len() > 320
             || r.email.chars().any(char::is_control)
-            || !matches!(r.r#box.len(), 0 | 122)
+            || !matches!(r.r#box.len(), 0 | 122 | 180)
         {
             return Err(failed());
         }
@@ -167,7 +167,9 @@ fn cipher(passphrase: &str, salt: &[u8]) -> Result<aead::LessSafeKey, String> {
 }
 const AAD: &[u8] = b"VeyShell account v1";
 fn seal(passphrase: &str, key: &str) -> Result<String, String> {
-    if sync_api::private_host(key)?.is_some() {
+    if sync_api::private_host(key)?.is_some()
+        || sync_api::devices::role(key) == sync_api::devices::Role::Member
+    {
         return Err(failed());
     }
     let mut prefix = [0u8; 28];
@@ -182,7 +184,7 @@ fn seal(passphrase: &str, key: &str) -> Result<String, String> {
 }
 fn open(passphrase: &str, backup: &str) -> Result<Zeroizing<String>, String> {
     let mut bytes = Zeroizing::new(B64::decode_vec(backup).map_err(|_| password_error())?);
-    if bytes.len() != 91 {
+    if !matches!(bytes.len(), 91 | 135) {
         return Err(password_error());
     }
     let nonce =
@@ -191,7 +193,11 @@ fn open(passphrase: &str, backup: &str) -> Result<Zeroizing<String>, String> {
         .open_in_place(nonce, aead::Aad::from(AAD), &mut bytes[28..])
         .map_err(|_| password_error())?;
     let key = std::str::from_utf8(plain).map_err(|_| password_error())?;
-    sync_api::vault_id(key)?;
+    if sync_api::private_host(key)?.is_some()
+        || sync_api::devices::role(key) == sync_api::devices::Role::Member
+    {
+        return Err(failed());
+    }
     Ok(Zeroizing::new(key.to_owned()))
 }
 #[cfg(test)]
@@ -212,6 +218,12 @@ mod tests {
         );
         assert!(open("wrong-password", fixture).is_err());
         let key = sync_api::new_key(None);
+        let owner = sync_api::devices::owner_code(&key).unwrap();
+        let data = seal("demo-passphrase", &owner).unwrap();
+        assert_eq!(data.len(), 180);
+        assert_eq!(*open("demo-passphrase", &data).unwrap(), *owner);
+        let device = sync_api::devices::member_code(&owner, [4; 16]).unwrap();
+        assert!(seal("demo-passphrase", &device).is_err());
         let blob = seal("пример пароля для теста", &key).unwrap();
         assert_eq!(*open("пример пароля для теста", &blob).unwrap(), *key);
     }

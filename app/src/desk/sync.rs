@@ -16,6 +16,14 @@ use zeroize::Zeroizing;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Command {
     Open,
+    Devices,
+    DevicePage(usize),
+    DeviceQr(usize),
+    DeviceCopy(usize),
+    RevokeDevice(usize),
+    AddDevice,
+    Upgrade,
+    HideQr,
     GoogleLogin,
     GoogleLogout,
     GoogleSave,
@@ -104,6 +112,8 @@ fn review(
 
 mod account;
 mod auto;
+mod devices;
+use sync_api::devices::Role;
 mod google;
 mod view;
 use crate::auth::sync_secrets;
@@ -113,6 +123,9 @@ use view::Code;
 pub(super) struct View {
     current: Option<(String, u64)>,
     private_host: Option<String>,
+    role: Role,
+    fingerprint: Option<[u8; 32]>,
+    devices: Option<devices::List>,
     auto: bool,
     secrets: bool,
     manage: bool,
@@ -124,6 +137,9 @@ impl Default for View {
         Self {
             current: None,
             private_host: None,
+            role: Role::Legacy,
+            devices: None,
+            fingerprint: None,
             auto: true,
             secrets: false,
             manage: false,
@@ -141,13 +157,40 @@ impl View {
         };
     }
 
+    fn fingerprint(link: Option<&Link>) -> Option<[u8; 32]> {
+        use sha2::{Digest, Sha256};
+        link.map(|l| Sha256::digest(l.key.as_bytes()).into())
+    }
+    fn matches_link(&self, link: Option<&Link>) -> bool {
+        self.fingerprint == Self::fingerprint(link)
+            && link.is_none_or(|l| l.auto == self.auto && l.secrets == self.secrets)
+    }
     fn refresh(&mut self, link: Option<&Link>) -> Result<(), String> {
+        let fingerprint = Self::fingerprint(link);
+        if self.fingerprint != fingerprint
+            || self
+                .devices
+                .as_ref()
+                .is_some_and(|d| link.is_none_or(|l| d.version != l.revision))
+        {
+            self.devices = None;
+        }
+        // An unlink from a second window must also clear the prior opt-in.
+        if self.fingerprint.is_some() && fingerprint.is_none() {
+            self.secrets = false;
+            self.auto = true;
+            self.code = None;
+        }
+        self.fingerprint = fingerprint;
+        self.role = link
+            .map(|l| sync_api::devices::role(&l.key))
+            .unwrap_or_default();
         self.current = link.map(Link::identity).transpose()?;
         self.private_host = link
             .map(|l| sync_api::private_host(&l.key))
             .transpose()?
             .flatten();
-        if self.private_host.is_some() {
+        if self.private_host.is_some() || self.role == Role::Member {
             self.session = None;
         }
         if let Some(l) = link {
@@ -183,6 +226,9 @@ impl Workspace {
     pub(super) fn sync_action(&mut self, op: Command) {
         self.desk.panel = Some(Panel::Sync);
         self.hide_code();
+        if op == Command::HideQr {
+            return;
+        }
         if op == Command::Details {
             if let Some(msg) = self.vault_sync.warning.as_deref() {
                 native::dialog(self.hwnd, msg, MB_ICONWARNING);
@@ -215,6 +261,7 @@ impl Workspace {
             Command::GoogleLogin | Command::GoogleLogout | Command::GoogleRemove
         ) {
             if self.desk.vault.private_host.is_none()
+                && self.desk.vault.role != Role::Member
                 && let Err(message) = self.desk.vault.account_action(self.hwnd, op)
             {
                 native::dialog(self.hwnd, &message, MB_ICONWARNING);
@@ -224,7 +271,7 @@ impl Workspace {
         let result = Store::open().and_then(|store| {
             let link = store.read()?;
             let current = link.as_ref().map(Link::identity).transpose()?;
-            if self.desk.vault.current != current {
+            if self.desk.vault.current != current || !self.desk.vault.matches_link(link.as_ref()) {
                 self.desk.vault.refresh(link.as_ref())?;
                 return Err(conflict());
             }
@@ -277,7 +324,25 @@ impl Workspace {
         let hwnd = self.hwnd;
         let local = self.book.entries.len();
         let busy = self.cannot_restart();
+        if matches!(
+            op,
+            Upgrade
+                | Devices
+                | DevicePage(_)
+                | DeviceCopy(_)
+                | DeviceQr(_)
+                | AddDevice
+                | RevokeDevice(_)
+        ) {
+            return self.device_action(op, store, link.ok_or_else(conflict)?);
+        }
         let ui = &mut self.desk.vault;
+        if ui.role == Role::Member && matches!(op, Delete | CopyKey | GoogleSave) {
+            return Err(conflict());
+        }
+        if ui.role != Role::Legacy && op == ShowCode {
+            return Err(conflict());
+        }
         if op == Manage {
             ui.manage = !ui.manage;
             return Ok(None);
@@ -399,7 +464,7 @@ impl Workspace {
                 let Some(key) = native::recovery_key(
                     hwnd,
                     tr!(
-                        "Введите ключ восстановления с другого устройства (vs1.… или vsh1.…). Перед заменой списка вы увидите изменения."
+                        "Введите код устройства или ключ восстановления. Перед заменой списка вы увидите изменения."
                     ),
                 ) else {
                     return Ok(None);
@@ -438,12 +503,24 @@ impl Workspace {
                 return Ok(None);
             }
             CopyKey => {
-                if approve(
-                    hwnd,
-                    tr!(
-                        "Скопировать ключ восстановления?\n\nОн даёт полный доступ к хранилищу. Вставьте его только на доверенном устройстве или в менеджере паролей. Оставьте VeyShell открытым на 60 секунд для очистки буфера."
-                    ),
-                ) {
+                if ui.role == Role::Owner
+                    && !approve(
+                        hwnd,
+                        tr!(
+                            "Скопировать ключ владельца? Он даёт право управлять всеми устройствами и удалять хранилище. Для подключения устройств используйте их отдельные коды."
+                        ),
+                    )
+                {
+                    return Ok(None);
+                }
+                if ui.role == Role::Owner
+                    || approve(
+                        hwnd,
+                        tr!(
+                            "Скопировать ключ восстановления?\n\nОн даёт полный доступ к хранилищу. Вставьте его только на доверенном устройстве или в менеджере паролей. Оставьте VeyShell открытым на 60 секунд для очистки буфера."
+                        ),
+                    )
+                {
                     native::copy_sync_key(hwnd, &link.key)
                         .map_err(|_| tr!("Не удалось скопировать ключ."))?;
                     return Ok(Some(tr!("Ключ скопирован. Не пересылайте его в чаты.")));
@@ -592,11 +669,20 @@ impl Workspace {
             store.save(&link)?;
         }
         let apply = (|| {
-            if link.secrets {
-                batch.ok_or_else(conflict)?.commit()?;
-            }
-            if preview.pull != Changes::default() {
-                self.book.apply_sync(preview).map_err(|e| e.to_string())?;
+            let committed = if link.secrets {
+                Some(batch.ok_or_else(conflict)?.commit()?)
+            } else {
+                None
+            };
+            if preview.pull != Changes::default()
+                && let Err(e) = self.book.apply_sync(preview)
+            {
+                if let Some(committed) = committed
+                    && committed.undo().is_err()
+                {
+                    return Err(tr!("Список не импортирован. Проверьте записи в диспетчере учётных данных Windows.").into());
+                }
+                return Err(e.to_string());
             }
             Ok::<_, String>(())
         })();
@@ -655,5 +741,31 @@ impl Workspace {
         })?
         .ok_or_else(conflict)?;
         store.save(&link)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn stale_window_cannot_reenable_secret_upload_or_swap_device() {
+        let mut v = View::default();
+        let mut l = Link {
+            key: sync_api::devices::owner_code(&sync_api::new_key(None)).unwrap(),
+            revision: 2,
+            secrets: true,
+            auto: true,
+            baseline: String::new(),
+        };
+        v.refresh(Some(&l)).unwrap();
+        assert!(v.matches_link(Some(&l)));
+        l.secrets = false;
+        assert!(!v.matches_link(Some(&l)));
+        l.secrets = true;
+        l.key = sync_api::devices::member_code(&l.key, [42; 16]).unwrap();
+        assert!(v.current == Some(l.identity().unwrap()));
+        assert!(!v.matches_link(Some(&l)));
+        v.refresh(None).unwrap();
+        assert!(!v.secrets);
     }
 }

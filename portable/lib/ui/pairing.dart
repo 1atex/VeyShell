@@ -70,7 +70,11 @@ class _PrivateDialogState extends State<_PrivateDialog>
       hidden ? const SizedBox.shrink() : widget.content(context);
 }
 
-Future<void> showPairingCode(BuildContext context, String key) {
+Future<void> showPairingCode(
+  BuildContext context,
+  String key, {
+  String? device,
+}) {
   recoveryHost(key);
   // Match apple/Scanner.swift. Never use a web view, URL or cloud image service.
   final qr = QrImage(
@@ -84,12 +88,23 @@ Future<void> showPairingCode(BuildContext context, String key) {
     (c) => AlertDialog(
       scrollable: true,
       insetPadding: const EdgeInsets.all(16),
-      title: Text(c.tr('Link another device', 'Подключить устройство')),
+      title: Text(
+        device ?? c.tr('Link another device', 'Подключить устройство'),
+      ),
       content: SizedBox(
         width: 300,
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
+            if (device != null) ...[
+              Text(
+                c.tr(
+                  'This code gives access to all data in the vault until revoked. Show it only to the intended device.',
+                  'Код открывает доступ ко всей книге до отзыва. Покажите его только выбранному устройству.',
+                ),
+              ),
+              const SizedBox(height: 12),
+            ],
             Semantics(
               image: true,
               label: c.tr('Private VeyShell QR code', 'Личный QR-код VeyShell'),
@@ -102,6 +117,11 @@ Future<void> showPairingCode(BuildContext context, String key) {
                 ),
               ),
             ),
+            if (device != null)
+              SelectableText(
+                key,
+                style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
+              ),
             const SizedBox(height: 16),
             Text(
               c.tr(

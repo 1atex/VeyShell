@@ -2,6 +2,27 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:veyshell/google.dart';
 
 void main() {
+  test(
+    'Google backup accepts cloud owner and rejects member and private codes',
+    () async {
+      final field = 'A' * 43;
+      final owner = 'vs2.$field.$field';
+      final box = await accountBox('demo-passphrase', owner, open: false);
+      expect(box.length, 180);
+      expect(await accountBox('demo-passphrase', box, open: true), owner);
+      for (final value in [
+        'vd2.$field.${'B' * 21}Q.$field',
+        'vsh2.sync.example.org.$field.$field',
+      ]) {
+        await expectLater(
+          accountBox('demo-passphrase', value, open: false),
+          throwsA(isA<FormatException>()),
+        );
+      }
+    },
+    timeout: const Timeout(Duration(minutes: 2)),
+  );
+
   test('Windows account backup fixture, tamper rejection', () async {
     const box =
         'AAECAwQFBgcICQoLDA0ODwABAgMEBQYHCAkKC2whJd6lDZQUo3oPpzYjt9B2zVB5Y73ae4YFOqcw7BFeWhWaY6EgwO8O5WQeCoViZM3ryGFK0dOPjWjf28sbRQ';

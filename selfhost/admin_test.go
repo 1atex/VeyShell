@@ -152,3 +152,36 @@ func TestArchive(t *testing.T) {
 	restored := temporary(t, dir, 2)
 	check(t, restored, request("GET", id, bearer, "", nil), 200, etag(1), blob)
 }
+
+func TestDeviceArchive(t *testing.T) {
+	t.Setenv("SYNC_HOST", "sync.example.test")
+	v := temporary(t, "", 2)
+	owner, member := sample(20), sample(21)
+	check(t, v, request("PUT", id, bearer, "*", blob), 201, etag(1), nil)
+	check(t, v, deviceRequest("PUT", bearer, etag(1), deviceBook(owner, member)), 200, etag(2), nil)
+	remaining := deviceBook(owner)
+	check(t, v, deviceRequest("PUT", owner, etag(2), remaining), 200, etag(3), nil)
+	var archive bytes.Buffer
+	if err := backup(v.dir.Name(), &archive); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(t.TempDir(), dataDir)
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := restore(dir, &archive); err != nil {
+		t.Fatal(err)
+	}
+	restored := temporary(t, dir, 2)
+	check(t, restored, deviceRequest("GET", owner, "", nil), 200, etag(3), remaining)
+	check(t, restored, deviceRequest("GET", member, "", nil), 404, "", nil)
+	check(t, restored, request("GET", id, bearer, "", nil), 404, "", nil)
+	raw, err := os.ReadFile(filepath.Join(dir, id))
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw[16] ^= 1
+	if validRecord(raw) {
+		t.Fatal("owner mismatch")
+	}
+}

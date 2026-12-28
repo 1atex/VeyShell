@@ -274,6 +274,9 @@ impl<'a> View<'a> {
         let (icon, title, tint) = match style & MB_ICONMASK {
             MB_ICONERROR => ("error", tr!("Ошибка"), p.error),
             MB_ICONWARNING => ("error", tr!("Внимание"), p.amber),
+            MB_ICONQUESTION if matches!(mode, Mode::DeviceName) => {
+                ("sync", tr!("Новое устройство"), p.fg)
+            }
             MB_ICONQUESTION if matches!(mode, Mode::Passphrase) => {
                 ("key", tr!("Парольная фраза VeyShell"), p.fg)
             }

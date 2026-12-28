@@ -18,7 +18,7 @@
 }
 
 {$SYNC_HOST} {
-	@vault path /sync/v1/vault/* /healthz
+	@vault path /sync/v1/vault/* /sync/v2/vault/* /healthz
 	handle @vault {
 		request_body {
 			max_size 1048576

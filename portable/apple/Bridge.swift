@@ -10,6 +10,9 @@ struct VeyHost: Identifiable, Hashable {
     var host: String
     var port: Int
     var user: String
+    var profile: [String: Any] {
+        ["id": id, "name": name, "host": host, "user": user, "port": port, "group": group]
+    }
 }
 
 @MainActor
@@ -33,6 +36,9 @@ final class VeyModel: ObservableObject {
     @Published var googleError = ""
     @Published var canJoin = false
     @Published var linked = false
+    @Published var managed = false
+    @Published var owner = false
+    @Published var deviceTag: String?
     @Published var selfHost: String?
     @Published var revision = 0
     @Published var dirty = false
@@ -98,6 +104,9 @@ final class VeyModel: ObservableObject {
         syncConflict = data["syncConflict"] as? Bool == true
         syncError = data["syncError"] as? String
         autoBusy = data["autoBusy"] as? Bool == true
+        managed = data["managed"] as? Bool == true
+        owner = data["owner"] as? Bool == true
+        deviceTag = data["deviceTag"] as? String
         selfHost = data["selfHost"] as? String
         linked = data["linked"] as? Bool == true
         revision = data["revision"] as? Int ?? 0

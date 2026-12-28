@@ -35,7 +35,12 @@ pub(crate) fn account_passphrase(owner: HWND, text: &str) -> Option<Zeroizing<St
     show_inner(owner, text, MB_YESNO | MB_ICONQUESTION, Mode::Passphrase).1
 }
 
+pub(crate) fn device_name(owner: HWND, text: &str) -> Option<Zeroizing<String>> {
+    show_inner(owner, text, MB_YESNO | MB_ICONQUESTION, Mode::DeviceName).1
+}
+
 enum Mode<'a> {
+    DeviceName,
     Passphrase,
     Plain,
     Secret,
@@ -81,7 +86,7 @@ fn show_inner(
         let enabled = IsWindowEnabled(owner).as_bool();
         let mut input = if matches!(
             mode,
-            Mode::Secret | Mode::Recovery | Mode::Passphrase | Mode::Setup
+            Mode::Secret | Mode::Recovery | Mode::Passphrase | Mode::Setup | Mode::DeviceName
         ) {
             let Ok(child) = CreateWindowExW(
                 Default::default(),
@@ -90,7 +95,14 @@ fn show_inner(
                 WS_CHILD
                     | WS_TABSTOP
                     | WS_VISIBLE
-                    | WINDOW_STYLE((ES_PASSWORD | ES_AUTOHSCROLL) as u32),
+                    | WINDOW_STYLE(
+                        (ES_AUTOHSCROLL
+                            | if matches!(mode, Mode::DeviceName) {
+                                0
+                            } else {
+                                ES_PASSWORD
+                            }) as u32,
+                    ),
                 0,
                 0,
                 1,
@@ -272,7 +284,7 @@ fn run(
                     } else {
                         tr!("Обновить")
                     }
-                } else if matches!(mode, Mode::Passphrase | Mode::Setup) {
+                } else if matches!(mode, Mode::Passphrase | Mode::Setup | Mode::DeviceName) {
                     tr!("Продолжить")
                 } else if matches!(mode, Mode::Recovery) {
                     tr!("Сверить")

@@ -113,6 +113,8 @@ class HostLibrary extends ChangeNotifier {
       _transport = transport ?? SyncTransport();
   Map<String, _Entry> _entries = {};
   String? _code;
+  String? _preparedOwner;
+  bool _revoked = false;
   String? _detachedId;
   int _lastRevision = 0;
   bool get canJoin => !linked && (_entries.isEmpty || _detachedId != null);
@@ -120,6 +122,10 @@ class HostLibrary extends ChangeNotifier {
   bool _dirty = false, _busy = false, _ready = false;
   bool get dirty => _dirty;
   bool get linked => _code != null;
+  bool get managed => _code != null && isManagedKey(_code!);
+  bool get owner => _code != null && isOwnerKey(_code!);
+  String? get deviceTag => _code != null ? memberTag(_code!) : null;
+  bool get revoked => _revoked;
   String? get selfHost => _code == null ? null : recoveryHost(_code!);
   int get revision => _revision;
   String _palette = 'mint';
@@ -196,7 +202,10 @@ class HostLibrary extends ChangeNotifier {
     _busy = true;
     try {
       return await action();
-    } on LibraryError {
+    } on LibraryError catch (error) {
+      if (error.code == 'revoked' && deviceTag != null && !revoked) {
+        await _stopRevoked();
+      }
       rethrow;
     } catch (_) {
       throw const LibraryError('storage');
@@ -228,6 +237,8 @@ class HostLibrary extends ChangeNotifier {
     if (storedCode != null) recoveryHost(storedCode);
     _entries = records;
     _code = storedCode;
+    _preparedOwner = null;
+    _revoked = deviceTag != null && data?['revoked'] == true;
     _detachedId = data?['detachedId'];
     _lastRevision = data?['lastRevision'] ?? 0;
     _revision = data?['revision'] ?? 0;
@@ -245,13 +256,13 @@ class HostLibrary extends ChangeNotifier {
         : 'match';
     _russian = data?['russian'] as bool?;
     _palette = palettes.contains(data?['palette']) ? data!['palette'] : 'mint';
-    _autoSync = linked && data?['autoSync'] == true;
+    _autoSync = linked && !revoked && data?['autoSync'] == true;
     _syncSecrets = linked && data?['syncSecrets'] == true;
     _remoteSecrets = linked && data?['remoteSecrets'] == true;
     _secretReview = linked && data?['secretReview'] == true;
     _generation++;
     _against = null;
-    _syncError = null;
+    _syncError = revoked ? const LibraryError('revoked') : null;
     _ready = true;
     _schedule(immediate: true);
     notifyListeners();
@@ -274,10 +285,13 @@ class HostLibrary extends ChangeNotifier {
     bool? share,
     bool? hasSecrets,
     bool? pending,
+    bool? accessLost,
     bool reset = false,
     bool schedule = false,
   }) async {
     final previous = code != null ? null : detach ?? _detachedId;
+    final disconnected =
+        code != null && code == _code && (accessLost ?? revoked);
     final floor = previous == null
         ? 0
         : detach == null
@@ -291,7 +305,7 @@ class HostLibrary extends ChangeNotifier {
       terminalFont: terminalFont ?? _terminalFont,
       terminalPalette: terminalPalette ?? _terminalPalette,
       russian: russian ?? _russian,
-      auto: code != null && (automatic ?? autoSync),
+      auto: code != null && !disconnected && (automatic ?? autoSync),
       secrets: code != null && (share ?? syncSecrets),
       remote: code != null && (hasSecrets ?? remoteSecrets),
       pending: code != null && (pending ?? _secretReview),
@@ -306,6 +320,7 @@ class HostLibrary extends ChangeNotifier {
       'terminalPalette': settings.terminalPalette,
       'russian': settings.russian,
       'autoSync': settings.auto,
+      'revoked': disconnected,
       'syncSecrets': settings.secrets,
       'remoteSecrets': settings.remote,
       'secretReview': settings.pending,
@@ -341,6 +356,9 @@ class HostLibrary extends ChangeNotifier {
       _against = null;
       _syncError = null;
     }
+    if (_code != code) _preparedOwner = null;
+    _revoked = disconnected;
+    if (_revoked) _syncError = const LibraryError('revoked');
     _code = code;
     _detachedId = previous;
     _lastRevision = floor;
@@ -352,38 +370,45 @@ class HostLibrary extends ChangeNotifier {
 
   Future<Credentials> credentials(String id) async =>
       _entries[id]?.credentials ?? const Credentials();
-  Future<void> save(Host host, Credentials credentials) => _run(() async {
-    final old = _entries[host.id];
-    final same = old != null && old.host.sameEndpoint(host);
-    final h = Host.fromProfile(
-      host.profile(),
-    ).copyWith(fingerprint: same ? old.host.fingerprint : null);
-    final profileChanged =
-        !same ||
-        old.host.name != host.name ||
-        old.host.group != host.group ||
-        (syncSecrets && !old.credentials.sameAs(credentials));
-    final entry = (
-      host: h,
-      credentials: old != null && !same ? const Credentials() : credentials,
-    );
-    await _commit(
-      {..._entries, h.id: entry},
-      _code,
-      revision,
-      dirty || (linked && profileChanged),
-      schedule: profileChanged,
-    );
-  });
-  Future<void> remove(String id) => _run(
-    () => _commit(
+  Future<void> save(Host host, Credentials credentials, {Host? expected}) =>
+      _run(() async {
+        final old = _entries[host.id];
+        if (expected != null && !identical(old?.host, expected)) {
+          throw const LibraryError('staleEditor');
+        }
+        final same = old != null && old.host.sameEndpoint(host);
+        final h = Host.fromProfile(
+          host.profile(),
+        ).copyWith(fingerprint: same ? old.host.fingerprint : null);
+        final profileChanged =
+            !same ||
+            old.host.name != host.name ||
+            old.host.group != host.group ||
+            (syncSecrets && !old.credentials.sameAs(credentials));
+        final entry = (
+          host: h,
+          credentials: old != null && !same ? const Credentials() : credentials,
+        );
+        await _commit(
+          {..._entries, h.id: entry},
+          _code,
+          revision,
+          dirty || (linked && profileChanged),
+          schedule: profileChanged,
+        );
+      });
+  Future<void> remove(String id, {Host? expected}) => _run(() {
+    if (expected != null && !identical(_entries[id]?.host, expected)) {
+      throw const LibraryError('staleEditor');
+    }
+    return _commit(
       {..._entries}..remove(id),
       _code,
       revision,
       linked,
       schedule: true,
-    ),
-  );
+    );
+  });
 
   Future<void> pin(String id, String fingerprint) => _run(() async {
     final e = _entries[id];
@@ -406,7 +431,145 @@ class HostLibrary extends ChangeNotifier {
   });
 
   String get _linkedCode => _code ?? (throw const LibraryError('missing'));
-  Future<String> recoveryKey() async => _linkedCode;
+  Future<String> recoveryKey() async {
+    if (deviceTag != null) throw const LibraryError('ownerOnly');
+    return _linkedCode;
+  }
+
+  Future<void> _stopRevoked() async {
+    _autoSync = false;
+    _revoked = true;
+    _against = null;
+    _syncError = const LibraryError('revoked');
+    _schedule();
+    await _commit(_entries, _code, revision, dirty);
+  }
+
+  Future<String> prepareOwnerKey() => _run(() async {
+    if (managed || !linked || revision < 1)
+      throw const LibraryError('ownerOnly');
+    final old = await VaultKeys.derive(_linkedCode);
+    return _preparedOwner ??= old.newOwnerKey();
+  });
+
+  // The user saves the newly generated owner key *before* this call.
+  // Re-read the remote book instead of publishing local, possibly unsent
+  // edits. This also preserves secrets omitted on this device.
+  Future<void> enableDevices(String ownerKey) => _run(() async {
+    if (autoBusy) throw const LibraryError('busy');
+    if (managed || ownerKey != _preparedOwner)
+      throw const LibraryError('ownerOnly');
+    if (syncConflict || revision < 1) throw const LibraryError('conflict');
+    final old = await VaultKeys.derive(_linkedCode);
+    final next = await VaultKeys.derive(ownerKey);
+    final migration = next.migrationFrom(old);
+    late final (int, VaultSnapshot) remote;
+    try {
+      remote = await _read(old);
+    } on LibraryError catch (error) {
+      if (error.code != 'missing') rethrow;
+      // Lost PUT acknowledgement: prove that the prepared key opens the
+      // migrated book before replacing the local credential. Never retry PUT.
+      final (rev, snapshot) = await _read(next);
+      if (rev != revision + 1) throw const LibraryError('conflict');
+      await _commit(
+        _entries,
+        ownerKey,
+        rev,
+        dirty,
+        reset: true,
+        schedule: true,
+        hasSecrets: snapshot.secrets != null,
+      );
+      return;
+    }
+    final (rev, snapshot) = remote;
+    if (rev != revision) _conflict(rev);
+    final body = await next.replaceDevices(snapshot, rev + 1, []);
+    await _transport.request(migration, 'PUT', expected: rev, bytes: body);
+    await _commit(
+      _entries,
+      ownerKey,
+      rev + 1,
+      dirty,
+      reset: true,
+      schedule: true,
+      hasSecrets: snapshot.secrets != null,
+    );
+  });
+
+  Future<(VaultKeys, int, VaultSnapshot)> _deviceState() async {
+    if (!owner) throw const LibraryError('ownerOnly');
+    if (autoBusy) throw const LibraryError('busy');
+    final keys = await VaultKeys.derive(_linkedCode);
+    final (rev, snapshot) = await _read(keys);
+    return (keys, rev, snapshot);
+  }
+
+  Future<List<DeviceEntry>> devices() => _run(() async {
+    final (keys, _, _) = await _deviceState();
+    return keys.devices;
+  });
+
+  Future<String> deviceCode(String tag) => _run(() async {
+    final (keys, _, _) = await _deviceState();
+    return keys.deviceCode(tag);
+  });
+
+  Future<String> addDevice(String label) => _run(() async {
+    final (keys, rev, snapshot) = await _deviceState();
+    final name = deviceLabel(label);
+    if (keys.devices.length >= 15) throw const LibraryError('deviceLimit');
+    if (keys.devices.any((d) => d.label.toLowerCase() == name.toLowerCase())) {
+      throw const LibraryError('deviceLabel');
+    }
+    final tag = newId();
+    await _changeDevices(keys, rev, snapshot, [
+      ...keys.devices,
+      (tag: tag, label: name),
+    ]);
+    return keys.deviceCode(tag);
+  });
+
+  Future<void> revokeDevice(String tag) => _run(() async {
+    final (keys, rev, snapshot) = await _deviceState();
+    final remaining = keys.devices.where((d) => d.tag != tag).toList();
+    if (remaining.length == keys.devices.length)
+      throw const LibraryError('missing');
+    await _changeDevices(keys, rev, snapshot, remaining);
+  });
+
+  Future<void> _changeDevices(
+    VaultKeys keys,
+    int rev,
+    VaultSnapshot snapshot,
+    List<DeviceEntry> list,
+  ) async {
+    // A revoke should still work when local edits conflict with the book:
+    // change only the ACL of the latest authenticated revision, use CAS, and
+    // leave the local revision behind until the book has actually been merged.
+    final bytes = await keys.replaceDevices(snapshot, rev + 1, list);
+    await _transport.request(keys, 'PUT', expected: rev, bytes: bytes);
+    if (rev == revision && !syncConflict) {
+      await _commit(
+        _entries,
+        _code,
+        rev + 1,
+        dirty,
+        reset: true,
+        hasSecrets: snapshot.secrets != null,
+        schedule: true,
+      );
+    } else {
+      if (dirty || syncConflict) {
+        _against = rev + 1;
+        _syncError = const LibraryError('conflict');
+        notifyListeners();
+      }
+      _schedule(immediate: true);
+    }
+  }
+
   Future<void> theme(
     String value, {
     bool? dark,
@@ -451,6 +614,8 @@ class HostLibrary extends ChangeNotifier {
       revision,
       dirty,
       automatic: enabled,
+      accessLost: enabled ? false : null,
+      reset: revoked && enabled,
       schedule: true,
     );
   });
@@ -613,6 +778,7 @@ class HostLibrary extends ChangeNotifier {
       automatic: joining ? true : autoSync,
       share: share,
       hasSecrets: snapshot.secrets != null,
+      accessLost: false,
       pending: false,
       reset: true,
     );
@@ -654,6 +820,7 @@ class HostLibrary extends ChangeNotifier {
       expected + 1,
       false,
       hasSecrets: syncSecrets,
+      accessLost: false,
       pending: false,
       reset: true,
     );
@@ -719,6 +886,14 @@ class HostLibrary extends ChangeNotifier {
     } catch (e) {
       if (_code != code || start != _generation) return;
       _syncError = e is LibraryError ? e : const LibraryError('offline');
+      if (_syncError?.code == 'revoked' && deviceTag != null && !_busy) {
+        try {
+          await _run(_stopRevoked);
+        } catch (_) {
+          _syncError = const LibraryError('storage');
+        }
+        return;
+      }
       if (_syncError?.code == 'conflict' && _against == null) {
         // A competing PUT (or a lost first reply) needs a fresh authenticated
         // revision before the user may choose which copy wins.
@@ -742,6 +917,7 @@ class HostLibrary extends ChangeNotifier {
     await _commit(_entries, null, 0, false, detach: keys.id);
   });
   Future<void> deleteVault() => _run(() async {
+    if (deviceTag != null) throw const LibraryError('ownerOnly');
     if (autoBusy) throw const LibraryError('busy');
     if (revision == 0) throw const LibraryError('conflict');
     await _transport.request(

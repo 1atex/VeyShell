@@ -10,15 +10,15 @@ private enum VeyScanEvent {
 // session can produce a pairing request. Do not normalize/percent-decode text.
 private func veyScannedKey(_ text: String) -> String? {
     let prefix = "veyshell:link:"
-    guard text.utf8.starts(with: prefix.utf8), text.utf8.count <= prefix.utf8.count + 175 else { return nil }
+    guard text.utf8.starts(with: prefix.utf8), text.utf8.count <= prefix.utf8.count + 242 else { return nil }
     let code = String(text.dropFirst(prefix.count))
-    return veyKeyShape(code) ? code : nil
+    return !code.hasPrefix("vs2.") && !code.hasPrefix("vsh2.") && veyKeyShape(code) ? code : nil
 }
 
 // Fast input filter. Dart validates the full authority and key before use.
 private func veyKeyShape(_ code: String) -> Bool {
-    code.utf8.count <= 175 && code.range(
-        of: #"\A(?:vs1|vsh1\.[a-z0-9.-]{1,120}(?::[0-9]{1,5})?)\.[A-Za-z0-9_-]{43}\z"#,
+    code.utf8.count <= 242 && code.range(
+        of: #"\A(?:(?:vs1|vsh1\.[a-z0-9.-]{1,120}(?::[0-9]{1,5})?)|(?:vs2|vsh2\.[a-z0-9.-]{1,120}(?::[0-9]{1,5})?)\.[A-Za-z0-9_-]{43}|(?:vd2|vdh2\.[a-z0-9.-]{1,120}(?::[0-9]{1,5})?)\.[A-Za-z0-9_-]{43}\.[A-Za-z0-9_-]{22})\.[A-Za-z0-9_-]{43}\z"#,
         options: .regularExpression) != nil
 }
 

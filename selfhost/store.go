@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"crypto/subtle"
 	"encoding/binary"
 	"errors"
@@ -111,13 +112,13 @@ func (v *vault) mayCreate(ip string, now time.Time) bool {
 
 // All checks and file replacements are serialized under one process lock.
 // Neither reading request bodies nor transmitting responses holds this lock.
-func (v *vault) apply(method, id string, hash [32]byte, expected uint64, body []byte, ip string) (int, uint64, []byte) {
+func (v *vault) apply(method, id string, hash [32]byte, expected uint64, body []byte, ip string, device bool) (int, uint64, []byte) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	path := filepath.Join(v.dir.Name(), id)
 	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
 	if errors.Is(err, os.ErrNotExist) {
-		if method != "PUT" || expected != 0 {
+		if device || method != "PUT" || expected != 0 {
 			return 404, 0, nil
 		}
 		now := time.Now()
@@ -127,7 +128,7 @@ func (v *vault) apply(method, id string, hash [32]byte, expected uint64, body []
 		if v.size >= v.cap {
 			return 507, 0, nil
 		}
-		if err := v.save(path, hash, 1, body); err != nil {
+		if err := v.save(path, magic, hash[:], 1, body); err != nil {
 			return 503, 0, nil
 		}
 		v.size++
@@ -147,7 +148,7 @@ func (v *vault) apply(method, id string, hash [32]byte, expected uint64, body []
 		st.Size() < headerSize+minBytes || st.Size() > headerSize+maxBytes {
 		return 503, 0, nil
 	}
-	if _, err := io.ReadFull(f, header[:]); err != nil || string(header[:4]) != magic ||
+	if _, err := io.ReadFull(f, header[:]); err != nil ||
 		int64(binary.BigEndian.Uint32(header[12:16])) != st.Size()-headerSize {
 		return 503, 0, nil
 	}
@@ -155,8 +156,30 @@ func (v *vault) apply(method, id string, hash [32]byte, expected uint64, body []
 	if version == 0 {
 		return 503, 0, nil
 	}
-	if subtle.ConstantTimeCompare(header[16:], hash[:]) != 1 {
-		return 404, 0, nil
+	format := string(header[:4])
+	owner := header[16:]
+	isOwner := subtle.ConstantTimeCompare(owner, hash[:]) == 1
+	var current roster
+	switch format {
+	case magic:
+		// The only route from a legacy record is an authenticated v2 PUT
+		// matching the exact revision. An upgrade never creates a new file.
+		if !isOwner || (device && method != "PUT") {
+			return 404, 0, nil
+		}
+	case deviceMagic:
+		if !device {
+			return 404, 0, nil
+		}
+		current = storedRoster(f, int(st.Size()-headerSize), owner)
+		if current == nil {
+			return 503, 0, nil
+		}
+		if !current.contains(hash[:]) {
+			return 404, 0, nil
+		}
+	default:
+		return 503, 0, nil
 	}
 	if method == "GET" {
 		b := make([]byte, st.Size()-headerSize)
@@ -169,6 +192,9 @@ func (v *vault) apply(method, id string, hash [32]byte, expected uint64, body []
 		return 412, 0, nil
 	}
 	if method == "DELETE" {
+		if !isOwner {
+			return 403, 0, nil
+		}
 		if err := os.Remove(path); err != nil {
 			return 503, 0, nil
 		}
@@ -178,22 +204,37 @@ func (v *vault) apply(method, id string, hash [32]byte, expected uint64, body []
 		}
 		return 204, 0, nil
 	}
-	if version == ^uint64(0) || v.save(path, hash, version+1, body) != nil || v.dir.Sync() != nil {
+	if device {
+		next := parseRoster(body, len(body))
+		if next == nil {
+			return 400, 0, nil
+		}
+		if format == magic {
+			// Invalidate the entire shared credential on upgrade.
+			if next.contains(owner) {
+				return 403, 0, nil
+			}
+			format, owner = deviceMagic, next.hash(0)
+		} else if !bytes.Equal(next.hash(0), owner) || (!isOwner && !bytes.Equal(current, next)) {
+			return 403, 0, nil
+		}
+	}
+	if version == ^uint64(0) || v.save(path, format, owner, version+1, body) != nil || v.dir.Sync() != nil {
 		return 503, 0, nil
 	}
 	return 200, version + 1, nil
 }
 
-func (v *vault) save(path string, hash [32]byte, version uint64, body []byte) error {
+func (v *vault) save(path, format string, owner []byte, version uint64, body []byte) error {
 	var stat syscall.Statfs_t
 	if err := syscall.Fstatfs(int(v.dir.Fd()), &stat); err != nil || stat.Bavail*uint64(stat.Bsize) < 257<<20 {
 		return errors.New("insufficient free space")
 	}
 	var header [headerSize]byte
-	copy(header[:4], magic)
+	copy(header[:4], format)
 	binary.BigEndian.PutUint64(header[4:12], version)
 	binary.BigEndian.PutUint32(header[12:16], uint32(len(body)))
-	copy(header[16:], hash[:])
+	copy(header[16:], owner)
 	f, err := os.CreateTemp(v.dir.Name(), tempPrefix)
 	if err != nil {
 		return err

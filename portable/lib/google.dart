@@ -11,7 +11,7 @@ import 'vault.dart';
 
 final googleAccount = GoogleAccount();
 final _id = RegExp(r'^[A-Za-z0-9_-]{43}$');
-final _key = RegExp(r'^vs1\.[A-Za-z0-9_-]{43}$');
+final _key = RegExp(r'^(?:vs1|vs2\.[A-Za-z0-9_-]{43})\.[A-Za-z0-9_-]{43}$');
 
 // Shared with desk/sync/google.rs. Account authentication and vault
 // decryption stay independent. The master password never goes on the wire.
@@ -24,7 +24,7 @@ Future<String> accountBox(
     throw const FormatException();
   }
   final bytes = open ? base64Url.decode(base64Url.normalize(value)) : null;
-  if (open ? bytes!.length != 91 : !_key.hasMatch(value)) {
+  if (open ? !const {91, 135}.contains(bytes!.length) : !_key.hasMatch(value)) {
     throw const FormatException();
   }
   final salt = bytes?.sublist(0, 16) ?? randomBytes(16);
@@ -174,7 +174,7 @@ class GoogleAccount extends ChangeNotifier {
         if (!_id.hasMatch(token) ||
             !address.contains('@') ||
             address.length > 320 ||
-            (box.isNotEmpty && box.length != 122))
+            (box.isNotEmpty && !const {122, 180}.contains(box.length)))
           throw const _Failure('offline');
         _token = token;
         _box = box;

@@ -306,7 +306,7 @@ impl Pending {
         }
     }
 
-    fn commit(self) -> Result<(), String> {
+    fn commit(self) -> Result<Committed, String> {
         for (path, pem) in &self.files {
             let dir = path.parent().ok_or_else(changed)?;
             fs::create_dir_all(dir).map_err(|_| changed())?;
@@ -328,12 +328,34 @@ impl Pending {
                 }
             });
             if let Err(e) = result {
-                for (slot, written) in self.slots[..index].iter().rev() {
-                    if vault::read(slot).is_ok_and(|old| old.as_deref() == Some(&**written)) {
-                        let _ = vault::remove(slot);
-                    }
-                }
+                rollback(&self.slots[..index]);
                 return Err(e);
+            }
+        }
+        Ok(Committed(self.slots))
+    }
+}
+
+type Slot = (String, Zeroizing<String>);
+fn rollback(slots: &[Slot]) {
+    for (slot, written) in slots.iter().rev() {
+        if vault::read(slot).is_ok_and(|old| old.as_deref() == Some(&**written)) {
+            let _ = vault::remove(slot);
+        }
+    }
+}
+
+/// Keep only records that this operation created. A failed TSV replace can
+/// still leave an encrypted, unbound file, but no usable new login should
+/// remain in WinCred. Never remove someone else's concurrent changes.
+pub(crate) struct Committed(Vec<Slot>);
+impl Committed {
+    pub fn undo(self) -> Result<(), String> {
+        let _guard = vault::lock()?;
+        rollback(&self.0);
+        for (slot, written) in &self.0 {
+            if vault::read(slot)?.as_deref() == Some(&**written) {
+                return Err(changed());
             }
         }
         Ok(())
@@ -393,7 +415,7 @@ impl Prepared {
     pub fn snapshot(&self, rows: &mut [Profile]) -> Result<(), String> {
         collect(rows, Access::Approved)
     }
-    pub fn commit(self) -> Result<(), String> {
+    pub fn commit(self) -> Result<Committed, String> {
         self.pending.commit()
     }
 }
@@ -474,5 +496,25 @@ mod tests {
         assert!(distinct(&[row.clone(), other.clone()]).is_err());
         row.user.make_ascii_lowercase();
         assert_eq!(distinct(&[row, other]).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn failed_import_undo_preserves_newer_values() {
+        let name = format!("Veyra/test/sync/{}", sync_api::new_id());
+        let stage = || {
+            let _guard = vault::lock().unwrap();
+            let mut pending = Pending::default();
+            assert!(!vault::exists(&name).unwrap());
+            pending.add(name.clone(), "temporary").unwrap();
+            pending.commit().unwrap()
+        };
+        stage().undo().unwrap();
+        assert!(!vault::exists(&name).unwrap());
+        let changes = stage();
+        vault::write(&name, "edited").unwrap();
+        changes.undo().unwrap();
+        let value = vault::read(&name).unwrap();
+        vault::remove(&name).unwrap();
+        assert_eq!(value.as_deref().map(String::as_str), Some("edited"));
     }
 }

@@ -100,10 +100,61 @@ Future<void> main(List<String> args) async {
         updated.hosts.single.name != 'Updated') {
       throw StateError('Update mismatch');
     }
-    await client.request(first, 'DELETE', expected: newRev);
+    // Retire the shared credential, add a member, then remove it while
+    // preserving its latest edit. All requests cross the loopback TLS proxy.
+    final owner = await VaultKeys.derive(first.newOwnerKey());
+    await client.request(
+      owner.migrationFrom(first),
+      'PUT',
+      expected: newRev,
+      bytes: await owner.replaceDevices(updated, 3, []),
+    );
     await expectFailure('missing', client.request(second, 'GET'));
+    final (migratedRev, migratedBody) = await client.request(owner, 'GET');
+    final migrated = await owner.open(migratedBody, migratedRev);
+    final tag = encodeKey(randomBytes(16));
+    await client.request(
+      owner,
+      'PUT',
+      expected: migratedRev,
+      bytes: await owner.replaceDevices(migrated, 4, [
+        (tag: tag, label: 'iPhone'),
+      ]),
+    );
+    final member = await VaultKeys.derive(await owner.deviceCode(tag));
+    final (memberRev, memberBody) = await client.request(member, 'GET');
+    final shared = await member.open(memberBody, memberRev);
+    final edited = await member.encrypt([
+      shared.hosts.single.copyWith(name: 'Mobile'),
+    ], 5);
+    await client.request(member, 'PUT', expected: memberRev, bytes: edited);
+    final (latestRev, latestBody) = await client.request(owner, 'GET');
+    final book = await owner.open(latestBody, latestRev);
+    if (book.hosts.single.name != 'Mobile' || owner.devices.single.tag != tag) {
+      throw StateError('Member edit mismatch');
+    }
+    await client.request(
+      owner,
+      'PUT',
+      expected: latestRev,
+      bytes: await owner.replaceDevices(book, 6, []),
+    );
+    await expectFailure('revoked', client.request(member, 'GET'));
+    await expectFailure(
+      'revoked',
+      client.request(member, 'PUT', expected: 5, bytes: edited),
+    );
+    final (remainingRev, remainingBody) = await client.request(owner, 'GET');
+    final remaining = await owner.open(remainingBody, remainingRev);
+    if (remainingRev != 6 ||
+        remaining.hosts.single.name != 'Mobile' ||
+        owner.devices.isNotEmpty) {
+      throw StateError('Revocation mismatch');
+    }
+    await client.request(owner, 'DELETE', expected: remainingRev);
+    await expectFailure('missing', client.request(owner, 'GET'));
     print(
-      'Self-hosted TLS sync passed: create, restore, update, conflict, delete',
+      'Self-hosted TLS sync passed: create, restore, update, conflict, migrate, pair, revoke, delete',
     );
   }, _LocalTLS(root));
 }

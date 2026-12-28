@@ -18,7 +18,7 @@ impl Endpoint {
         }
     }
 
-    fn parse(value: &str) -> Option<Self> {
+    pub(super) fn parse(value: &str) -> Option<Self> {
         let (host, port) = match value.split_once(':') {
             Some((host, digits))
                 if !digits.starts_with('0') && digits.bytes().all(|b| b.is_ascii_digit()) =>

@@ -16,6 +16,9 @@ extension _AppleHome on _HomeState {
       'revision': book.revision,
       'canJoin': book.canJoin,
       'linked': book.linked,
+      'managed': book.managed,
+      'owner': book.owner,
+      'deviceTag': book.deviceTag,
       'selfHost': book.selfHost,
       'palette': book.palette,
       'appearance': book.appearance,
@@ -56,7 +59,7 @@ extension _AppleHome on _HomeState {
     final id = a['id'] as String? ?? '';
     Host existing() => book.hosts.firstWhere((h) => h.id == id);
     try {
-      if (book.selfHost != null &&
+      if ((book.selfHost != null || (book.managed && !book.owner)) &&
           call.method.startsWith('google') &&
           call.method != 'googleCancel' &&
           call.method != 'googleLogout') {
@@ -67,15 +70,31 @@ extension _AppleHome on _HomeState {
           await _connect(existing(), a['sftp'] == true);
           break;
         case 'save':
-          if (id.isNotEmpty) existing();
+          final before = id.isEmpty ? null : existing();
+          if (before != null) {
+            final original = Map<String, dynamic>.from(a['original'] as Map);
+            if (!before.profile().entries.every(
+              (e) => original[e.key] == e.value,
+            )) {
+              throw const LibraryError('staleEditor');
+            }
+          }
           final host = Host.fromProfile({
             ...a,
             'id': id.isEmpty ? book.newId() : id,
           });
-          await book.save(host, await book.credentials(host.id));
+          await book.save(
+            host,
+            await book.credentials(host.id),
+            expected: before,
+          );
           break;
         case 'remove':
-          await book.remove(existing().id);
+          final removing = existing();
+          if (!removing.profile().entries.every((e) => a[e.key] == e.value)) {
+            throw const LibraryError('staleEditor');
+          }
+          await book.remove(removing.id, expected: removing);
           break;
         case 'settings':
           await book.theme(
@@ -135,6 +154,23 @@ extension _AppleHome on _HomeState {
             setup: a['setup'] as String?,
             approvedHost: a['approvedHost'] as String?,
           );
+        case 'prepareOwnerKey':
+          return await book.prepareOwnerKey();
+        case 'enableDevices':
+          await book.enableDevices(a['key'] as String);
+          break;
+        case 'devices':
+          return [
+            for (final device in await book.devices())
+              {'tag': device.tag, 'label': device.label},
+          ];
+        case 'addDevice':
+          return await book.addDevice(a['label'] as String);
+        case 'deviceCode':
+          return await book.deviceCode(a['tag'] as String);
+        case 'revokeDevice':
+          await book.revokeDevice(a['tag'] as String);
+          break;
         case 'reveal':
           return await book.recoveryKey();
         case 'join':

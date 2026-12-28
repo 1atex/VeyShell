@@ -13,7 +13,7 @@ struct VeySync: View {
     }
 
     private enum KeySheet: String, Identifiable {
-        case enter, show, scan, restored, setup, verify
+        case enter, show, scan, restored, setup, verify, migrate, device
         var id: String { rawValue }
     }
 
@@ -52,8 +52,8 @@ struct VeySync: View {
     private var accepting: Bool { model.linked ? model.syncSecrets : withSecrets }
     private var blocked: Bool { model.remoteSecrets && !model.syncSecrets }
     private var access: String {
-        tr("Anyone with the recovery key can read your saved passwords, private keys and passphrases. Host fingerprints are verified separately on each device.",
-           "Любой, у кого есть ключ восстановления, получит доступ к сохранённым паролям, приватным ключам и паролям к ним. Отпечатки серверов проверяются отдельно на каждом устройстве.")
+        tr("Anyone with vault access can read your saved passwords, private keys and passphrases. Host fingerprints are verified separately on each device.",
+           "Любой, у кого есть доступ к хранилищу, получит доступ к сохранённым паролям, приватным ключам и паролям к ним. Отпечатки серверов проверяются отдельно на каждом устройстве.")
     }
     private var qrWarning: String {
         tr("Anyone with a screenshot of this code can access your vault. The image disappears after 60 seconds. The key stays valid.",
@@ -76,7 +76,7 @@ struct VeySync: View {
                         .font(.subheadline).padding(14).frame(maxWidth: .infinity, alignment: .leading)
                         .background(accent.opacity(0.13), in: RoundedRectangle(cornerRadius: 18))
                 }
-                if model.selfHost == nil { account }
+                if model.selfHost == nil && model.deviceTag == nil { account }
                 if model.linked {
                     linked
                 } else {
@@ -240,8 +240,8 @@ struct VeySync: View {
                     .font(.body.weight(.medium))
             }.tint(accent)
             Text(accepting ? access :
-                tr("Sync server names, groups, addresses, ports and usernames. Keep credentials on this device.",
-                   "Передаются имена, группы, адреса, порты и логины. Данные для входа останутся на этом устройстве."))
+                tr("Do not import saved logins here. Linked devices can still decrypt any logins in the vault.",
+                   "Не импортировать данные входа сюда. Подключённые устройства всё равно могут расшифровать их в хранилище."))
                 .font(.footnote).foregroundColor(muted)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -381,10 +381,21 @@ struct VeySync: View {
             }
             .padding(18).background(panel, in: RoundedRectangle(cornerRadius: 20))
             VStack(spacing: 12) {
-                action(.reveal, "qrcode")
+                if model.revision > 0 {
+                    VeyDeviceAccess(model: model) { value, owner in
+                        guard model.syncPage, UIApplication.shared.applicationState == .active else { return }
+                        copied = false
+                        key = value
+                        sheet = owner ? .migrate : .device
+                    }
+                    Divider()
+                }
+                if model.deviceTag == nil { action(.reveal, model.owner ? "key" : "qrcode") }
                 action(.unlink, "rectangle.portrait.and.arrow.right")
-                action(.deleteVault, "trash", danger: true)
-                    .disabled(model.revision == 0).opacity(model.revision == 0 ? 0.45 : 1)
+                if model.deviceTag == nil {
+                    action(.deleteVault, "trash", danger: true)
+                        .disabled(model.revision == 0).opacity(model.revision == 0 ? 0.45 : 1)
+                }
             }
             .padding(18).background(panel, in: RoundedRectangle(cornerRadius: 20))
         }
@@ -421,7 +432,7 @@ struct VeySync: View {
         case .pull:
             return model.syncConflict ? tr("Keep online copy", "Оставить данные сервера") :
                 tr("Download list", "Скачать список")
-        case .reveal: return tr("Show QR code and key", "Показать QR-код и ключ")
+        case .reveal: return model.owner ? tr("Show owner key", "Показать ключ владельца") : tr("Show QR code and key", "Показать QR-код и ключ")
         case .unlink: return tr("Unlink device", "Отключить устройство")
         case .deleteVault: return tr("Delete online copy", "Удалить копию с сервера")
         }
@@ -454,7 +465,7 @@ struct VeySync: View {
         case .pull:
             message = tr("Replace the list on this device with the online copy? ",
                          "Заменить список на устройстве данными с сервера? ") + localLoss + credentials
-        case .reveal: message = qrWarning
+        case .reveal: message = model.owner ? tr("Keep your owner key private. Anyone with it controls the vault.", "Не передавайте ключ владельца. Он даёт полный контроль над хранилищем.") : qrWarning
         case .unlink:
             message = tr("Your local list will stay, but the sync key will be removed. Save the key before unlinking so you can reconnect.",
                          "Локальный список сохранится, ключ будет удалён с устройства. Сохраните ключ заранее для повторного подключения.")
@@ -528,14 +539,21 @@ struct VeySync: View {
             VStack(alignment: .leading, spacing: 18) {
                 Image(systemName: mode == .setup || mode == .verify ? "server.rack" : "key.fill")
                     .font(.title).foregroundColor(accent)
-                Text(mode == .setup || mode == .verify ? tr("Self-hosted sync", "Свой сервер") : recovery)
+                Text(panelTitle(mode))
                     .font(.title2.bold())
-                if mode == .show {
-                    VeyCodeImage(key: key)
-                        .accessibilityLabel(tr("Private VeyShell QR code", "Личный QR-код VeyShell"))
-                    Text(qrWarning).font(.footnote.weight(.medium)).foregroundColor(warning)
-                    Text(tr("Save this key in a password manager. Anyone with the key can read, change or delete your online copy. Never share it.",
-                            "Сохраните ключ в менеджере паролей. Любой, у кого есть ключ, может прочесть, изменить или удалить данные на сервере. Никому его не передавайте."))
+                if mode == .show || mode == .migrate || mode == .device {
+                    if mode == .device || (mode == .show && !model.managed && !key.hasPrefix("vs2.") && !key.hasPrefix("vsh2.")) {
+                        VeyCodeImage(key: key)
+                            .accessibilityLabel(tr("Private VeyShell QR code", "Личный QR-код VeyShell"))
+                        Text(qrWarning).font(.footnote.weight(.medium)).foregroundColor(warning)
+                    }
+                    if mode == .device {
+                        Text(tr("Use this code on one device. It grants read and write access to the entire vault, including saved logins, until revoked.",
+                                "Используйте код на одном устройстве. До отзыва он разрешает читать и менять всю книгу, включая данные входа."))
+                    } else {
+                        Text(tr("Save this key in a password manager. Anyone with it controls your vault. Never share it.",
+                                "Сохраните ключ в менеджере паролей. Он даёт полный контроль над хранилищем. Никому его не передавайте."))
+                    }
                     Text(verbatim: key).font(.system(.body, design: .monospaced))
                         .fixedSize(horizontal: false, vertical: true).privacySensitive()
                         .padding(16).frame(maxWidth: .infinity, alignment: .leading)
@@ -549,6 +567,20 @@ struct VeySync: View {
                     if copied {
                         Text(tr("Copied on this device only.", "Скопировано только на этом устройстве."))
                             .font(.footnote).foregroundColor(muted)
+                    }
+                    if mode == .migrate {
+                        Text(tr("Old codes and previous Google key backups will stop working. Keep this key even if the connection drops.",
+                                "Старые коды и прежние копии ключа в Google перестанут работать. Сохраните этот ключ даже при обрыве связи."))
+                        control(tr("Key saved, enable", "Ключ сохранён, включить"), "shield.fill", primary: true) {
+                            guard !key.isEmpty, !model.busy else { return }
+                            let saved = key
+                            key = ""
+                            sheet = nil
+                            status = nil
+                            model.call("enableDevices", ["key": saved]) { _ in
+                                status = tr("Pair each device with a new code.", "Подключите каждое устройство по новому коду.")
+                            }
+                        }
                     }
                 } else if mode == .setup {
                     setupEntry
@@ -578,9 +610,19 @@ struct VeySync: View {
         .foregroundColor(ink).tint(accent)
         .background(surface.ignoresSafeArea())
         .task {
-            guard mode == .show else { return }
+            guard mode == .show || mode == .device || mode == .migrate else { return }
             try? await Task.sleep(nanoseconds: 60_000_000_000)
-            if !Task.isCancelled && sheet == .show { key = ""; sheet = nil }
+            if !Task.isCancelled && sheet == mode { key = ""; sheet = nil }
+        }
+    }
+
+    private func panelTitle(_ mode: KeySheet) -> String {
+        switch mode {
+        case .setup, .verify: return tr("Self-hosted sync", "Свой сервер")
+        case .device: return tr("Device code", "Код устройства")
+        case .migrate: return tr("Save your owner key", "Сохраните ключ владельца")
+        case .show where model.owner: return tr("Owner key", "Ключ владельца")
+        default: return recovery
         }
     }
 
@@ -592,7 +634,7 @@ struct VeySync: View {
             if withSecrets {
                 Text(access).font(.footnote).foregroundColor(warning)
             }
-            SecureField("vs1.… / vsh1.…", text: $key)
+            SecureField(tr("Device or recovery key", "Код устройства или ключ восстановления"), text: $key)
                 .textInputAutocapitalization(.never).disableAutocorrection(true)
                 .keyboardType(.asciiCapable).privacySensitive().accessibilityLabel(Text(recovery))
                 .padding(16).background(panel, in: RoundedRectangle(cornerRadius: 16))
@@ -662,7 +704,7 @@ struct VeySync: View {
         approved = false; destination = ""
         guard !value.isEmpty, model.syncPage, !model.linked,
               UIApplication.shared.applicationState == .active else { return }
-        if review && (creatingPrivate || value.hasPrefix("vsh1.")) {
+        if review && (creatingPrivate || value.hasPrefix("vsh1.") || value.hasPrefix("vsh2.") || value.hasPrefix("vdh2.")) {
             model.call("inspectServer", ["creating": creatingPrivate, "value": value]) { result in
                 guard let address = result as? String, !address.isEmpty, model.syncPage,
                       UIApplication.shared.applicationState == .active else { return }
@@ -705,6 +747,146 @@ private struct VeyCodeImage: View {
                 .padding(24).background(Color.white, in: RoundedRectangle(cornerRadius: 16))
                 .frame(maxWidth: 268).frame(maxWidth: .infinity)
                 .accessibilityElement(children: .ignore).privacySensitive()
+        }
+    }
+}
+
+
+@MainActor
+private struct VeyDeviceAccess: View {
+    private struct Grant: Identifiable {
+        let id: String
+        let label: String
+    }
+    @ObservedObject var model: VeyModel
+    let present: (String, Bool) -> Void
+    @State private var expanded = false
+    @State private var rows: [Grant]?
+    @State private var label = ""
+    @State private var removing: Grant?
+    @State private var notice = ""
+
+    private func tr(_ en: String, _ ru: String) -> String { model.tr(en, ru) }
+
+    private func refresh() {
+        guard model.owner else { return }
+        rows = nil
+        model.call("devices") { result in
+            guard let entries = result as? [[String: String]] else { return }
+            rows = entries.compactMap { item -> Grant? in
+                guard let tag = item["tag"], let name = item["label"] else { return nil }
+                return Grant(id: tag, label: name)
+            }
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if let tag = model.deviceTag {
+                Label(tr("Linked device", "Подключённое устройство"), systemImage: "iphone")
+                Text(String(tag.prefix(8))).font(.body.monospaced())
+            } else {
+                DisclosureGroup(isExpanded: $expanded) {
+                    VStack(alignment: .leading, spacing: 14) {
+                        if model.owner { ownerPanel } else { setup }
+                    }.frame(maxWidth: .infinity, alignment: .leading).padding(.top, 14)
+                } label: {
+                    Label(tr("Devices", "Устройства"), systemImage: "laptopcomputer.and.iphone")
+                        .font(.headline)
+                }
+                .onChange(of: expanded) { open in
+                    if open { refresh() } else { rows = nil; label = ""; notice = "" }
+                }
+                .onChange(of: model.owner) { _ in
+                    rows = nil
+                    if expanded { refresh() }
+                }
+            }
+        }
+        .onChange(of: model.syncPage) { shown in
+            if !shown { expanded = false; rows = nil }
+        }
+        .alert(item: $removing) { device in
+            Alert(title: Text(tr("Revoke access?", "Отозвать доступ?")),
+                  message: Text("«" + device.label + "»\n\n" + tr(
+                    "All copies of this code will stop working. Other devices stay connected. Previously saved data remains on the device. Rotate SSH credentials if it was lost.",
+                    "Все копии этого кода перестанут работать. Другие устройства останутся подключёнными. Скачанные данные сохранятся. При потере устройства смените пароли и ключи SSH.")),
+                  primaryButton: .destructive(Text(tr("Revoke", "Отозвать"))) {
+                      notice = ""
+                      model.call("revokeDevice", ["tag": device.id]) { _ in
+                          notice = tr("Access revoked.", "Доступ отозван.")
+                          refresh()
+                      }
+                  }, secondaryButton: .cancel(Text(tr("Cancel", "Отмена"))))
+        }
+    }
+
+    private var setup: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text(tr("Give each device a separate code so you can disconnect one without affecting the others. Update all clients and your sync server first.",
+                    "Выдайте каждому устройству отдельный код, чтобы отключать их по одному. Сначала обновите приложения и свой сервер синхронизации."))
+            Text(tr("This device becomes the owner. You will need to pair every other device again.",
+                    "Это устройство станет владельцем. Остальные нужно будет подключить заново."))
+                .font(.subheadline.weight(.medium))
+            Button(tr("Set up device access", "Настроить доступ")) {
+                model.call("prepareOwnerKey") { result in
+                    if let key = result as? String { present(key, true) }
+                }
+            }.buttonStyle(.borderedProminent)
+        }
+    }
+
+    private var ownerPanel: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Label(tr("Owner", "Владелец"), systemImage: "checkmark.shield")
+                Spacer()
+                Button { refresh() } label: {
+                    Image(systemName: "arrow.clockwise").frame(width: 44, height: 44)
+                }.accessibilityLabel(tr("Refresh", "Обновить"))
+            }
+            if !notice.isEmpty {
+                Label(notice, systemImage: "checkmark.circle.fill").font(.subheadline)
+            }
+            if let rows {
+                Text(tr("Access codes", "Коды доступа") + " · \(rows.count)/15").font(.headline)
+                ForEach(rows) { grant in
+                    HStack {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(verbatim: grant.label).font(.body.weight(.medium))
+                            Text(String(grant.id.prefix(8))).font(.footnote.monospaced()).foregroundColor(.secondary)
+                        }
+                        Spacer()
+                        Button {
+                            model.call("deviceCode", ["tag": grant.id]) { result in
+                                if let key = result as? String { present(key, false) }
+                            }
+                        } label: { Image(systemName: "qrcode").frame(width: 44, height: 44) }
+                        .accessibilityLabel(tr("Show code", "Показать код"))
+                        Button(role: .destructive) { removing = grant } label: {
+                            Image(systemName: "minus.circle").frame(width: 44, height: 44).foregroundColor(.red)
+                        }.accessibilityLabel(tr("Revoke access", "Отозвать доступ"))
+                    }
+                    Divider()
+                }
+                if rows.count < 15 {
+                    TextField(tr("Device name", "Имя устройства"), text: $label)
+                        .textFieldStyle(.roundedBorder).disableAutocorrection(true)
+                    Button {
+                        notice = ""
+                        model.call("addDevice", ["label": label]) { result in
+                            label = ""
+                            if let key = result as? String { present(key, false) }
+                            refresh()
+                        }
+                    } label: { Label(tr("Add device", "Добавить устройство"), systemImage: "plus") }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+                Text(tr("Each code grants read and write access to the whole vault until revoked. Use a separate code for each device.",
+                        "До отзыва код разрешает читать и менять всю книгу. Выпускайте отдельный код для каждого устройства."))
+                    .font(.footnote).foregroundColor(.secondary)
+            }
         }
     }
 }

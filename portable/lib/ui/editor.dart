@@ -83,7 +83,7 @@ class _ProfileEditorState extends State<ProfileEditor> {
       if (old != null && !widget.library.hosts.contains(old)) {
         throw const LibraryError('staleEditor');
       }
-      await widget.library.save(profile, secret);
+      await widget.library.save(profile, secret, expected: old);
       if (mounted) Navigator.pop(context, profile);
     } catch (e) {
       if (!mounted) return;
@@ -196,8 +196,8 @@ class _ProfileEditorState extends State<ProfileEditor> {
                   const SizedBox(height: 12),
                   Text(
                     t(
-                      'Enter your password or private key when connecting. These stay on this device.',
-                      'Введите пароль или приватный ключ при подключении. Они останутся на этом устройстве.',
+                      'Enter your password or private key when connecting. Saved logins may sync when credential sharing is enabled.',
+                      'Введите пароль или приватный ключ при подключении. Сохранённые данные входа могут синхронизироваться, если включена их передача.',
                     ),
                   ),
                   const SizedBox(height: 16),

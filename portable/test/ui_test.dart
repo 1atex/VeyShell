@@ -109,7 +109,11 @@ class DemoBook extends HostLibrary {
   @override
   Future<Credentials> credentials(String id) async => const Credentials();
   @override
-  Future<void> save(Host host, Credentials credentials) async {
+  Future<void> save(
+    Host host,
+    Credentials credentials, {
+    Host? expected,
+  }) async {
     hosts.removeWhere((h) => h.id == host.id);
     hosts.add(host);
     notifyListeners();

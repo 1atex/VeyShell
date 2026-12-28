@@ -33,9 +33,35 @@ pub(super) fn lock() -> Result<File, String> {
         .write(true)
         .open(dir.join("access.lock"))
         .map_err(|_| tr!("Не удалось открыть блокировку хранилища"))?;
-    file.lock()
-        .map_err(|_| tr!("Не удалось заблокировать хранилище"))?;
-    Ok(file)
+    // Auto-sync can hand a prepared import holding this lock to the UI
+    // thread. Never wait indefinitely for that same thread to process it.
+    lock_bounded(file, std::time::Duration::from_secs(2))
+}
+
+fn lock_bounded(file: File, max: std::time::Duration) -> Result<File, String> {
+    use std::{
+        fs::TryLockError,
+        time::{Duration, Instant},
+    };
+    let start = Instant::now();
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Ok(file),
+            Err(TryLockError::WouldBlock) if start.elapsed() < max => {
+                std::thread::sleep(Duration::from_millis(10))
+            }
+            Err(_) => return Err(tr!("Не удалось заблокировать хранилище").into()),
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn busy_vault_returns_instead_of_waiting_for_own_ui() {
+    let guard = tempfile::NamedTempFile::new().unwrap();
+    guard.as_file().try_lock().unwrap();
+    let other = guard.reopen().unwrap();
+    assert!(lock_bounded(other, std::time::Duration::ZERO).is_err());
 }
 
 pub(super) fn validate(secret: &str) -> Result<(), String> {

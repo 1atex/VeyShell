@@ -2,9 +2,9 @@ name: Self-hosted sync
 on:
   workflow_dispatch:
   push:
-    paths: ['selfhost/**', 'portable/lib/vault.dart', 'portable/test/selfhost_loopback.dart', '.github/workflows/selfhost.yml']
+    paths: ['selfhost/**', 'portable/lib/vault.dart', 'portable/lib/devices.dart', 'portable/test/selfhost_loopback.dart', '.github/workflows/selfhost.yml']
   pull_request:
-    paths: ['selfhost/**', 'portable/lib/vault.dart', 'portable/test/selfhost_loopback.dart', '.github/workflows/selfhost.yml']
+    paths: ['selfhost/**', 'portable/lib/vault.dart', 'portable/lib/devices.dart', 'portable/test/selfhost_loopback.dart', '.github/workflows/selfhost.yml']
 permissions:
   contents: read
 jobs:

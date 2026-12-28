@@ -125,8 +125,13 @@ func (v *vault) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(429)
 		return
 	}
-	id := strings.TrimPrefix(r.URL.Path, prefix)
-	if _, ok := decode(id); !ok || r.RequestURI != prefix+id {
+	device := strings.HasPrefix(r.URL.Path, devicePrefix)
+	pathPrefix := prefix
+	if device {
+		pathPrefix = devicePrefix
+	}
+	id := strings.TrimPrefix(r.URL.Path, pathPrefix)
+	if _, ok := decode(id); !ok || r.RequestURI != pathPrefix+id {
 		w.WriteHeader(404)
 		return
 	}
@@ -149,7 +154,7 @@ func (v *vault) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var expected uint64
 	if r.Method != "GET" {
 		expected, ok = condition(r)
-		if !ok {
+		if !ok || (device && expected == 0) {
 			w.WriteHeader(428)
 			return
 		}
@@ -195,7 +200,7 @@ func (v *vault) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	code, version, data := v.apply(r.Method, id, hash, expected, blob, clientIP(r))
+	code, version, data := v.apply(r.Method, id, hash, expected, blob, clientIP(r), device)
 	if code == 429 {
 		w.Header().Set("Retry-After", "3600")
 	}

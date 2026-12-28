@@ -1,4 +1,4 @@
-//! VeyShell sync v1. Keep the wire format aligned with portable/lib/vault.dart.
+//! VeyShell sync v1 and v2. Keep the wire format aligned with portable/lib/vault.dart.
 //! Only the explicit profile whitelist crosses the encrypted boundary.
 use base64ct::{Base64UrlUnpadded as B64, Encoding};
 use chacha20poly1305::{
@@ -16,6 +16,7 @@ use windows::{
 };
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
+pub(crate) mod devices;
 mod endpoint;
 use endpoint::Endpoint;
 pub(crate) use endpoint::Setup;
@@ -167,10 +168,14 @@ struct Keys {
     id: String,
     token: Zeroizing<String>,
     cipher: XChaCha20Poly1305,
+    device: Option<devices::Access>,
 }
 
 impl Keys {
     fn derive(key: &str) -> Result<Self, String> {
+        if devices::role(key) != devices::Role::Legacy {
+            return devices::derive(key);
+        }
         let bad_key = || tr!("Проверьте ключ восстановления.").to_string();
         let (endpoint, code) = endpoint::split_key(key)
             .filter(|(_, s)| s.len() == 43)
@@ -199,6 +204,7 @@ impl Keys {
             id,
             token,
             cipher,
+            device: None,
         })
     }
 
@@ -213,6 +219,21 @@ impl Keys {
         nonce: [u8; 24],
         include_secrets: bool,
     ) -> Result<Vec<u8>, String> {
+        let plain = Self::encode_book(hosts, include_secrets)?;
+        let ciphertext = self
+            .cipher
+            .encrypt(
+                &XNonce::from(nonce),
+                Payload {
+                    msg: &plain,
+                    aad: self.aad(revision).as_bytes(),
+                },
+            )
+            .map_err(|_| invalid())?;
+        Ok([nonce.as_slice(), &ciphertext].concat())
+    }
+
+    fn encode_book(hosts: &[Profile], include_secrets: bool) -> Result<Zeroizing<Vec<u8>>, String> {
         if hosts
             .iter()
             .any(|p| p.credentials.is_some() != include_secrets)
@@ -227,19 +248,9 @@ impl Keys {
         let schema = if include_secrets { 2 } else { 1 };
         serde_json::to_writer(&mut writer, &Book { schema, hosts }).map_err(|_| too_large())?;
         let len = writer.position() as usize;
-        let ciphertext = self
-            .cipher
-            .encrypt(
-                &XNonce::from(nonce),
-                Payload {
-                    msg: &plain[..len],
-                    aad: self.aad(revision).as_bytes(),
-                },
-            )
-            .map_err(|_| invalid())?;
-        Ok([nonce.as_slice(), &ciphertext].concat())
+        plain.truncate(len);
+        Ok(plain)
     }
-
     fn open(&self, blob: &[u8], revision: u64) -> Result<(Vec<Profile>, bool), String> {
         if !(40..=MAX_BLOB).contains(&blob.len()) || !(1..=MAX_REV).contains(&revision) {
             return Err(invalid());
@@ -256,7 +267,10 @@ impl Keys {
                 )
                 .map_err(|_| invalid())?,
         );
-        let book: Book<Vec<Profile>> = serde_json::from_slice(&plain).map_err(|_| invalid())?;
+        Self::decode_book(&plain)
+    }
+    fn decode_book(plain: &[u8]) -> Result<(Vec<Profile>, bool), String> {
+        let book: Book<Vec<Profile>> = serde_json::from_slice(plain).map_err(|_| invalid())?;
         let secrets = book.schema == 2;
         if !matches!(book.schema, 1 | 2)
             || book
@@ -283,7 +297,11 @@ pub(crate) fn private_host(key: &str) -> Result<Option<String>, String> {
 pub fn get(key: &str) -> Result<(u64, Vec<Profile>, bool), String> {
     let keys = Keys::derive(key)?;
     let (version, blob) = exchange(&keys, Request::Get)?;
-    let (hosts, secrets) = keys.open(&blob, version)?;
+    let (hosts, secrets) = if keys.device.is_some() {
+        devices::open(&keys, &blob, version)?.rows
+    } else {
+        keys.open(&blob, version)?
+    };
     Ok((version, hosts, secrets))
 }
 
@@ -298,6 +316,12 @@ pub fn put(
         return Err(conflict());
     }
     let keys = Keys::derive(key)?;
+    if keys.device.is_some() {
+        if setup.is_some() || expected == 0 {
+            return Err(invalid());
+        }
+        return devices::update(&keys, expected, hosts, include_secrets);
+    }
     let mut nonce = [0u8; 24];
     getrandom::fill(&mut nonce).map_err(|_| invalid())?;
     let body = keys.seal(hosts, expected + 1, nonce, include_secrets)?;
@@ -308,6 +332,9 @@ pub fn put(
 pub fn delete(key: &str, expected: u64) -> Result<(), String> {
     if !(1..=MAX_REV).contains(&expected) {
         return Err(conflict());
+    }
+    if devices::role(key) == devices::Role::Member {
+        return Err(invalid());
     }
     exchange(&Keys::derive(key)?, Request::Delete(expected))?;
     Ok(())
@@ -415,6 +442,9 @@ fn request_headers(keys: &Keys, call: &Request<'_>) -> Result<Zeroizing<Vec<u16>
 }
 
 fn exchange(keys: &Keys, call: Request<'_>) -> Result<(u64, Vec<u8>), String> {
+    exchange_on(keys, call, keys.device.is_some())
+}
+fn exchange_on(keys: &Keys, call: Request<'_>, v2: bool) -> Result<(u64, Vec<u8>), String> {
     let mut headers = request_headers(keys, &call)?;
     let (method, body, want) = match call {
         Request::Get => (w!("GET"), None, 200),
@@ -428,13 +458,19 @@ fn exchange(keys: &Keys, call: Request<'_>) -> Result<(u64, Vec<u8>), String> {
     let (req, _conn, _session, status) = send(
         &keys.endpoint,
         method,
-        &format!("/sync/v1/vault/{}", keys.id),
+        &format!("/sync/v{}/vault/{}", if v2 { 2 } else { 1 }, keys.id),
         headers,
         body,
     )?;
     match status {
         401 | 403 | 404 if matches!(call, Request::Put(0, _, Some(_))) => {
             return Err(tr!("Проверьте адрес и токен создания хранилища.").into());
+        }
+        401 | 403 | 404 if v2 => {
+            return Err(tr!(
+                "Доступ отозван или хранилище недоступно. Запросите новый код у владельца."
+            )
+            .into());
         }
         401 | 404 => return Err(tr!("Хранилище не найдено. Проверьте ключ.").into()),
         412 => return Err(conflict()),
@@ -541,7 +577,7 @@ fn send(
 fn read_response(req: &Handle, started: Instant, limit: usize) -> Result<Vec<u8>, String> {
     let fail = |_: windows::core::Error| offline();
     unsafe {
-        let mut blob = Vec::new();
+        let mut blob = Vec::with_capacity(limit.min(4096));
         let mut chunk = Zeroizing::new([0u8; 8192]);
         loop {
             if started.elapsed().as_secs() >= 35 {

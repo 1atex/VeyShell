@@ -53,6 +53,26 @@ extension Labels on BuildContext {
         'Vault creation limit reached. Retry the upload in an hour.',
         'Достигнут лимит создания хранилищ. Повторите отправку через час.',
       ),
+      'revoked' => tr(
+        'Device access unavailable. The key may have been revoked. Your local list is intact.',
+        'Доступ отозван или хранилище недоступно. Локальный список сохранён.',
+      ),
+      'deviceLimit' => tr(
+        'All 15 device slots are in use. Revoke a device first.',
+        'Заняты все 15 мест. Сначала отзовите доступ у одного устройства.',
+      ),
+      'ownerOnly' => tr(
+        'Open this vault with the owner key to manage devices.',
+        'Управлять устройствами можно с ключом владельца.',
+      ),
+      'deviceLabel' => tr(
+        'Choose a unique, short device name (up to 64 UTF-8 bytes).',
+        'Дайте устройству короткое уникальное имя (до 64 байт UTF-8).',
+      ),
+      'deviceServer' => tr(
+        'This server needs an update for device access.',
+        'Обновите сервер для управления доступом устройств.',
+      ),
       'selfHost' => tr(
         'Check the sync server address and setup code.',
         'Проверьте адрес сервера синхронизации и код настройки.',

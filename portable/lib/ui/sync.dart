@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../google.dart';
 import '../library.dart';
 import '../vault.dart' show parseSetup, recoveryHost;
+import 'devices.dart';
 import 'google_card.dart';
 import 'pairing.dart';
 import 'style.dart';
@@ -22,8 +23,8 @@ class _SyncPageState extends State<SyncPage> {
   bool error = false;
 
   String get warning => context.tr(
-    'Passwords, OpenSSH private keys and passphrases will be encrypted on this device. Anyone with your recovery key can decrypt them and sign in to your servers.',
-    'Пароли, приватные ключи OpenSSH и пароли ключей шифруются на устройстве. Любой, у кого есть ключ восстановления, сможет их прочесть и войти на ваши серверы.',
+    'Passwords, OpenSSH private keys and passphrases will be encrypted on this device. Anyone with vault access can decrypt them and sign in to your servers.',
+    'Пароли, приватные ключи OpenSSH и пароли ключей шифруются на устройстве. Любой, у кого есть доступ к хранилищу, сможет их прочесть и войти на ваши серверы.',
   );
 
   Future<void> run(Future<void> Function() task, String success) async {
@@ -388,7 +389,7 @@ class _SyncPageState extends State<SyncPage> {
                 ),
               ),
               const SizedBox(height: 14),
-              if (book.selfHost == null)
+              if (book.selfHost == null && (!book.managed || book.owner))
                 GoogleCard(
                   account: widget.account ?? googleAccount,
                   library: book,
@@ -527,6 +528,40 @@ class _SyncPageState extends State<SyncPage> {
                             : t('No unsent changes', 'Нет локальных изменений'),
                       ),
                       if (book.revision > 0)
+                        ListTile(
+                          contentPadding: EdgeInsets.zero,
+                          leading: Icon(
+                            Icons.devices,
+                            color: context.colors.primary,
+                          ),
+                          title: Text(t('Devices', 'Устройства')),
+                          subtitle: Text(
+                            !book.managed
+                                ? t(
+                                    'Set up individual access',
+                                    'Настроить отдельный доступ',
+                                  )
+                                : book.owner
+                                ? t(
+                                    'Manage access and QR codes',
+                                    'Доступ и QR-коды',
+                                  )
+                                : t(
+                                    'Device ID · ${book.deviceTag?.substring(0, 8)}',
+                                    'Код устройства · ${book.deviceTag?.substring(0, 8)}',
+                                  ),
+                          ),
+                          trailing: const Icon(Icons.chevron_right),
+                          onTap: waiting
+                              ? null
+                              : () => Navigator.push(
+                                  context,
+                                  MaterialPageRoute<void>(
+                                    builder: (_) => DeviceAccess(book),
+                                  ),
+                                ),
+                        ),
+                      if (book.revision > 0 && !book.managed)
                         action(
                           Icons.qr_code_2_rounded,
                           t('Show pairing QR', 'Показать QR-код'),
@@ -570,8 +605,8 @@ class _SyncPageState extends State<SyncPage> {
                                   'Включены в зашифрованную копию.',
                                 )
                               : t(
-                                  'Keep login details on this device.',
-                                  'Хранить данные входа только на устройстве.',
+                                  'Do not import saved logins here. Linked devices can still decrypt any logins in the vault.',
+                                  'Не импортировать данные входа сюда. Подключённые устройства всё равно могут расшифровать их в хранилище.',
                                 ),
                         ),
                         onChanged: waiting
@@ -639,16 +674,17 @@ class _SyncPageState extends State<SyncPage> {
                         t('List downloaded.', 'Список загружен.'),
                         danger: book.dirty || conflict,
                       ),
-                      action(
-                        Icons.key,
-                        t('Show recovery key', 'Показать ключ'),
-                        t(
-                          'Make sure no one can see your screen.',
-                          'Убедитесь, что никто не видит ваш экран.',
+                      if (!book.managed || book.owner)
+                        action(
+                          Icons.key,
+                          t('Show recovery key', 'Показать ключ'),
+                          t(
+                            'Make sure no one can see your screen.',
+                            'Убедитесь, что никто не видит ваш экран.',
+                          ),
+                          () async => reveal(await book.recoveryKey()),
+                          '',
                         ),
-                        () async => reveal(await book.recoveryKey()),
-                        '',
-                      ),
                       action(
                         Icons.link_off,
                         t('Unlink device', 'Отключить устройство'),
@@ -660,17 +696,18 @@ class _SyncPageState extends State<SyncPage> {
                         t('Device unlinked.', 'Устройство отключено.'),
                         danger: true,
                       ),
-                      action(
-                        Icons.delete_outline,
-                        t('Delete online copy', 'Удалить копию с сервера'),
-                        t(
-                          'Permanently remove the remote vault for every device? Local profiles stay here.',
-                          'Навсегда удалить хранилище с сервера для всех устройств? Локальные профили останутся.',
+                      if (!book.managed || book.owner)
+                        action(
+                          Icons.delete_outline,
+                          t('Delete online copy', 'Удалить копию с сервера'),
+                          t(
+                            'Permanently remove the remote vault for every device? Local profiles stay here.',
+                            'Навсегда удалить хранилище с сервера для всех устройств? Локальные профили останутся.',
+                          ),
+                          book.deleteVault,
+                          t('Online copy deleted.', 'Копия удалена.'),
+                          danger: true,
                         ),
-                        book.deleteVault,
-                        t('Online copy deleted.', 'Копия удалена.'),
-                        danger: true,
-                      ),
                     ],
                   ],
                 ),

@@ -65,7 +65,13 @@ class _ServersState extends State<Servers> {
     if (!await confirm(
       context,
       action,
-      '${address(host)}\n\n$detail',
+      '${address(host)}\n\n$detail' +
+          (widget.book.linked && (remove || widget.book.syncSecrets)
+              ? t(
+                  '\n\nSync may also remove this data on other devices.',
+                  '\n\nПри синхронизации эти данные могут удалиться и на других устройствах.',
+                )
+              : ''),
       action,
       destructive: true,
     ))
@@ -76,9 +82,9 @@ class _ServersState extends State<Servers> {
         throw const LibraryError('staleEditor');
       }
       if (remove) {
-        await widget.book.remove(host.id);
+        await widget.book.remove(host.id, expected: host);
       } else {
-        await widget.book.save(host, const Credentials());
+        await widget.book.save(host, const Credentials(), expected: host);
       }
       if (mounted) context.notify(t('Done', 'Готово'));
     } catch (e) {
