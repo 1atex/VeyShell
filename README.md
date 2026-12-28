@@ -17,6 +17,7 @@
 </p>
 <p align="center">
   <a href="https://github.com/1atex/VeyShell/actions/workflows/build.yml"><img src="https://github.com/1atex/VeyShell/actions/workflows/build.yml/badge.svg" alt="Windows build"></a>
+  <a href="https://www.tensorblock.co/mcp/servers/github-1atex-veyshell-f5fdee85"><img src="https://mcp-index.tensorblock.co/v1/servers/github-1atex-veyshell-f5fdee85/badge.svg" alt="Indexed on TensorBlock MCP Index" /></a>
 </p>
 
 ![Dock SFTP next to an SSH terminal, then select two files for a direct server-to-server copy](assets/ssh-sftp.gif)
