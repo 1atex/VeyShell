@@ -3,7 +3,7 @@
 </p>
 <h1 align="center">VeyShell</h1>
 <p align="center">
-  <strong>SSH, SFTP and server monitoring for Windows. Sync profiles on a server you control.</strong><br>
+  <strong>SSH, SFTP, RDP, VNC and Telnet in tabs on Windows. Monitor servers and sync profiles on your own host.</strong><br>
   Built with Rust, Win32, Direct2D and DirectWrite. Available in English and Russian.
 </p>
 <p align="center">
@@ -23,11 +23,23 @@
 
 <sub>VeyShell 2.5.3 with simulated servers on localhost · [Still image](assets/terminal.png)</sub>
 
+## Install on Windows
+
+Choose the [x64 installer or portable ZIP](https://github.com/1atex/VeyShell/releases/latest). For the portable version, extract the entire folder and run `Veyra.exe`. Veyra is the internal executable name.
+
+Already using [Scoop](https://github.com/1atex/scoop-bucket)? Run these commands in PowerShell.
+
+```powershell
+scoop bucket add veyshell https://github.com/1atex/scoop-bucket
+scoop install veyshell/veyshell
+```
+
+Launch with `veyshell` and update this installation with `scoop update veyshell`.
+
 ## First connection
 
-1. Download the [installer or portable ZIP](https://github.com/1atex/VeyShell/releases/latest). For the portable version, extract the entire folder and run `Veyra.exe`. Veyra is the internal executable name.
-2. Add a server or press <kbd>Ctrl</kbd> + <kbd>I</kbd> to import profiles from OpenSSH, Termius or MobaXterm.
-3. Compare the server’s SHA-256 host key fingerprint with a trusted copy before accepting it.
+1. Add a server or press <kbd>Ctrl</kbd> + <kbd>I</kbd> to [import SSH hosts from MobaXterm, Termius or OpenSSH](https://github.com/1atex/VeyShell/discussions/3). The guide includes an example you can preview offline and a Russian translation.
+2. Compare the server’s SHA-256 host key fingerprint with a trusted copy before accepting it.
 
 Open up to eight SSH tabs. Split two sessions side by side with <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>S</kbd> or toggle SFTP with <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>F</kbd>. Press <kbd>F1</kbd> for the full shortcut list.
 
@@ -78,11 +90,20 @@ Check the load on a host, find the busiest processes and inspect containers, ser
 
 </details>
 
-## X11 and MCP
+## X11 forwarding
 
 **X11 forwarding** starts the bundled X server on demand. The remote host needs `xauth` and SSH forwarding enabled for X11. Enable it only for hosts you trust.
 
-**Coding agents** can connect over local MCP. Right-click a server or group to copy its setup command. The grant lets an agent run shell commands as your SSH user without asking each time, even while the app is closed. Use **Revoke MCP access** when finished.
+## Connect Codex or Claude Code over MCP
+
+The local MCP server runs over stdio on Windows. A grant lets an agent run commands as your SSH user without asking each time, even while the app is closed.
+
+1. Choose a low-privilege SSH profile. Right-click it, copy the MCP setup instructions and review the grant. Keep the command private and out of version control.
+2. In PowerShell, run the line for your client. Codex stores the binding in your personal configuration. Claude Code uses the current project.
+3. Ask the agent to call `server_info` and verify the host. On a Unix host, use `ssh_exec` with `id -un` to check the remote account.
+4. For a group, start with `group_info` and specify the target IDs for each command or SFTP upload. Check each result separately.
+
+Choose **Revoke MCP access** when finished.
 
 ## Benchmarks
 
