@@ -441,6 +441,12 @@ impl Frame<'_> {
         let (p, c) = (&self.p, self.c);
         let count = list.items.len();
         let limit = sync_api::devices::MAX - 1;
+        let synced = self
+            .d
+            .vault
+            .current
+            .as_ref()
+            .is_some_and(|(_, v)| *v == list.version);
         let more = count < limit;
         let row = rect(left, y + 64., 488., 62.);
         c.fill(row, 18., p.sel);
@@ -454,7 +460,12 @@ impl Frame<'_> {
             rect(left + 16., y + 96., 259., 20.),
             &tr!(format!("Отдельных кодов · {count} из {limit}")),
         );
-        if more {
+        if !synced {
+            self.small(
+                rect(left + 276., y + 80., 205., 25.),
+                tr!("Сначала сверьте списки"),
+            );
+        } else if more {
             self.button(
                 rect(left + 280., y + 74., 196., 42.),
                 Cloud(AddDevice),
@@ -493,19 +504,21 @@ impl Frame<'_> {
                 Font::Label,
                 p.ink,
             );
-            self.button(
-                rect(left + 216., top + 6., 55., 36.),
-                Cloud(DeviceQr(i)),
-                "QR",
-                "",
-                false,
-            );
-            self.text_button(
-                rect(left + 274., top + 6., 92., 36.),
-                Cloud(DeviceCopy(i)),
-                tr!("Копировать"),
-                "",
-            );
+            if synced {
+                self.button(
+                    rect(left + 216., top + 6., 55., 36.),
+                    Cloud(DeviceQr(i)),
+                    "QR",
+                    "",
+                    false,
+                );
+                self.text_button(
+                    rect(left + 274., top + 6., 92., 36.),
+                    Cloud(DeviceCopy(i)),
+                    tr!("Копировать"),
+                    "",
+                );
+            }
             self.text_button(
                 rect(left + 370., top + 6., 110., 36.),
                 Cloud(RevokeDevice(i)),

@@ -1,4 +1,5 @@
 {
+  "Сначала сверьте списки": "Review both lists to add",
   "Список не импортирован. Проверьте записи в диспетчере учётных данных Windows.": "Book import failed. Check the entries in Windows Credential Manager.",
   "Введите код устройства или ключ восстановления. Перед заменой списка вы увидите изменения.": "Enter your device code or recovery key. Review the changes before replacing your list.",
   "Скопировать ключ владельца? Он даёт право управлять всеми устройствами и удалять хранилище. Для подключения устройств используйте их отдельные коды.": "Copy the owner key? It grants control of every device and lets you delete the vault. To link devices, use their individual codes.",

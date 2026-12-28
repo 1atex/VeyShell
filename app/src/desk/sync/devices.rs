@@ -85,17 +85,22 @@ impl Workspace {
         }
         if op == Devices {
             let key = link.key.clone();
-            if let Some(items) = run(hwnd, false, move || devices::list(&key, expected))? {
+            if let Some((version, items)) = run(hwnd, false, move || devices::list(&key, expected))?
+            {
                 v.manage = false;
-                v.devices = Some(List::new(expected, items, 0));
+                v.devices = Some(List::new(version, items, 0));
             }
             return Ok(None);
         }
         let list = v
             .devices
             .as_mut()
-            .filter(|l| l.version == expected)
+            .filter(|l| l.version >= expected)
             .ok_or_else(conflict)?;
+        let reviewed = list.version;
+        if reviewed != expected && !matches!(op, RevokeDevice(_) | DevicePage(_)) {
+            return Err(conflict());
+        }
         let item = |index: usize| list.items.get(index).ok_or_else(conflict);
         let change = match op {
             DevicePage(page) => {
@@ -157,10 +162,15 @@ impl Workspace {
             _ => return Err(conflict()),
         };
         let key = link.key.clone();
-        let (version, items) = run(hwnd, true, move || devices::change(&key, expected, change))?
+        let (version, items) = run(hwnd, true, move || devices::change(&key, reviewed, change))?
             .ok_or_else(conflict)?;
-        link.revision = version;
-        store.save(&link)?;
+        // The ACL change re-encrypts the reviewed remote book, never the
+        // locally edited one. A newer remote book still needs a real merge.
+        if acknowledge(&mut link, reviewed, version)? {
+            store.save(&link)?;
+        } else {
+            self.vault_sync.warning = Some(conflict());
+        }
         let page = if op == AddDevice {
             usize::MAX
         } else {
@@ -176,4 +186,35 @@ impl Workspace {
             Ok(Some(tr!("Доступ отозван. Ключ шифрования книги обновлён.")))
         }
     }
+}
+
+fn acknowledge(link: &mut Link, reviewed: u64, version: u64) -> Result<bool, String> {
+    if reviewed < link.revision || reviewed.checked_add(1) != Some(version) {
+        return Err(conflict());
+    }
+    if reviewed > link.revision {
+        return Ok(false);
+    }
+    link.revision = version;
+    Ok(true)
+}
+
+#[cfg(test)]
+#[test]
+fn revocation_never_acknowledges_unmerged_profiles() {
+    let mut l = Link {
+        key: sync_api::new_key(None),
+        revision: 8,
+        secrets: true,
+        auto: true,
+        baseline: "original".into(),
+    };
+    assert!(acknowledge(&mut l, 7, 8).is_err());
+    assert!(acknowledge(&mut l, 9, 12).is_err());
+    assert!(!acknowledge(&mut l, 10, 11).unwrap());
+    assert_eq!(l.revision, 8);
+    assert_eq!(l.baseline, "original");
+    assert!(acknowledge(&mut l, 8, 9).unwrap());
+    assert_eq!(l.revision, 9);
+    assert_eq!(l.baseline, "original");
 }

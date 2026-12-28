@@ -24,7 +24,22 @@ Wait for **204**. Certificate issuance can take a moment. Run `docker compose ps
 3. Save the **recovery key** beginning with `vsh1.` in a password manager. On Windows use **Manage vault and sync manually → Copy recovery key**. A backup of the server alone cannot recover this key.
 4. On an empty second device, open Sync. Scan the pairing QR on iPhone or enter the recovery key. Confirm the hostname and choose whether to receive secrets. Verify each SSH host fingerprint separately against a trusted source.
 
-The setup code does not unlock existing vaults. Each vault has a different recovery key. **The QR contains the entire recovery key.** Hiding it after 60 seconds does not invalidate saved copies. Only pair your own trusted devices. Any holder can download, change and delete the vault, including future uploads.
+**Shared-key mode (V1)** puts the recovery key in the QR code. A copy can read, change and delete the entire vault even after the image disappears. We recommend enabling separate access on your first trusted device before pairing others.
+
+## Revoke one device
+
+1. Update the server and clients. Sync pending edits and make a backup first. Existing vaults keep working until you explicitly upgrade them.
+2. On Windows, open **Sync → Manage vault and sync manually** and enable individual device access. Elsewhere open **Sync → Devices → Set up device access**. Save the new owner key in a password manager **before** confirming. It grants full control. All holders of the original shared key have equal rights until migration.
+3. Migration to V2 invalidates previous keys and QR codes. Unlink the old local binding on each other device. In **Devices**, add a separate name for each and enter its new code or scan it on your iPhone. Cloud users should remove the previous Google key backup and save the new one. Self-hosted vaults do not use Google.
+4. Select the lost device under **Devices**, choose **Revoke**, confirm and check the refreshed list. If the connection drops, verify the list again. All copies of that code lose access. Other devices continue syncing.
+
+You can issue up to 15 codes. This list tracks grants, including unused codes. It cannot count physical devices if a code is copied. Keep your owner key separate. You cannot revoke copies of the owner key this way.
+
+**Permissions.** Members can read and modify all profiles, including any credentials in the vault, even with local credential import off. Members cannot change the roster or delete the entire vault. Revoking a grant cannot erase downloaded data or end SSH sessions. If a device is lost, rotate exposed passwords, remove old public keys from authorized_keys and terminate sessions on affected servers.
+
+**Key rotation.** The owner re-encrypts the current remote book with a fresh random content key wrapped for each remaining device. The service checks the role, revision and roster on every operation. A single atomic replacement commits the roster and book. The service sees grant counts, random device tags and token hashes. Device names are encrypted. See [Rust](../app/src/sync_api/devices.rs), [Dart](../portable/lib/devices.dart) and [Go](store.go).
+
+**Recovery.** An older backup may restore revoked grants. Restore it on an isolated network and revoke those grants again before reopening access. A V1 archive requires its original key and a new migration. Make a fresh backup after migration. A V1 server cannot read V2 records.
 
 ## What is protected
 
@@ -35,9 +50,9 @@ The setup code does not unlock existing vaults. Each vault has a different recov
 | Terminal history, trusted host fingerprints and appearance preferences | Excluded from the sync snapshot. Local files and device backups have their own protection requirements. |
 | Server and reverse proxy | Can observe source IP, timing, vault ID, revision and payload size. TLS termination exposes the request credentials to the operator. The vault service stores a token hash, revision, size and ciphertext. The private server also stores the setup token. |
 
-The client generates a random 32-byte recovery secret. [HKDF-SHA-256](https://www.rfc-editor.org/rfc/rfc5869) derives separate values for the vault ID, access token and content key, bound to the canonical HTTPS authority. [XChaCha20-Poly1305](https://doc.libsodium.org/secret-key_cryptography/aead/chacha20-poly1305/xchacha20-poly1305_construction) authenticates each snapshot with a fresh 24-byte nonce and associated data containing the protocol version, ID and revision. See the [Rust](../app/src/sync_api.rs) and [Dart](../portable/lib/vault.dart) implementations. The server receives a bearer token, never the recovery secret or the content key.
+In V1 the client generates a random 32-byte recovery secret. [HKDF-SHA-256](https://www.rfc-editor.org/rfc/rfc5869) derives separate values for the vault ID, access token and content key, bound to the canonical HTTPS authority. [XChaCha20-Poly1305](https://doc.libsodium.org/secret-key_cryptography/aead/chacha20-poly1305/xchacha20-poly1305_construction) authenticates each snapshot with a fresh 24-byte nonce and associated data containing the protocol version, ID and revision. See the [Rust](../app/src/sync_api.rs) and [Dart](../portable/lib/vault.dart) implementations. The server receives a bearer token, never the recovery secret or the content key.
 
-The server can deny service, erase data or replay an older valid snapshot. A returning device can detect a revision below its saved one. A new device cannot independently prove freshness. A compromised device or a leaked pairing code defeats this protection. This preview has no independent security audit or individual device revocation.
+The server can deny service, erase data or replay an older valid snapshot. A returning device can detect a revision below its saved one. A new device cannot independently prove freshness. A compromised device or a leaked pairing code defeats this protection. This preview has no independent security audit.
 
 Private vaults have **no fallback to veyshell.tech and no Google recovery**. Other features, such as update checks or opt-in usage counts, have separate network settings. See [privacy details](https://veyshell.tech/en/privacy/#sync).
 
@@ -54,7 +69,7 @@ The service pauses briefly. The archive includes encrypted vault records and met
 To restore, prepare a **fresh, empty** installation with the same hostname and port. Keep devices offline during the change. Run `sh setup.sh restore /private/veyshell-01.tar`, then check health and compare revisions before syncing. If the restored copy is older, keep the newest local list and create a fresh vault. Do not start the old and new instance simultaneously for the same DNS name.
 
 - **Change the setup code** with `sh setup.sh rotate`, then `sh setup.sh show`. Existing devices and recovery keys continue to work.
-- **Lost phone or exposed QR** — disconnect other devices, rotate exposed SSH credentials, create a new vault from a trusted list, re-pair trusted devices and retire the old vault. Unlinking one device only removes its local binding.
+- **Exposed V1 key or owner key** — disconnect other devices, rotate exposed SSH credentials, create a new vault from a trusted list, re-pair trusted devices and retire the old vault. Unlinking one device only removes its local binding.
 - **Move from the hosted service** — save the old key and local data, pause sync on all devices, unlink the source device and create a private vault from its local list. Verify on an empty second device before deleting any old data. Lists do not merge. Changing the domain also needs a fresh vault. An old hosted vault and Google key backup remain until separately removed.
 - **Update** — back up first, review the new revision, run `git pull --ff-only` and rerun `sh setup.sh sync.example.org`. Keep the Compose project name and named volumes. Removing volumes destroys server data. Deleting a vault does not erase backups or downloaded copies.
 
@@ -62,7 +77,7 @@ To restore, prepare a **fresh, empty** installation with the same hostname and p
 
 The included Compose stack uses one unprivileged Go process and a private volume. Only Caddy publishes ports. The service accepts up to 1,024 vaults of 1 MiB each, 8 simultaneous operations, 4 creations per client IP per hour and 64 creations per hour overall. Rate counters live in memory. Keep enough disk space for temporary writes and backups.
 
-With a custom proxy, keep the backend private, use a trusted HTTPS certificate, preserve `Authorization`, `X-VeyShell-Create`, `If-Match`, `If-None-Match` and response `ETag`. Replace incoming `X-Real-IP` at the trusted edge. Disable request logging, caching and redirects on the API. Forward `/sync/v1/vault/*` and `/healthz` unchanged. The setup script uses the default HTTPS port. A manually configured alternate port must be included in the setup string, e.g. `sync.example.org:8443#…`. Raw IPs, URL paths and insecure HTTP are rejected.
+With a custom proxy, keep the backend private, use a trusted HTTPS certificate, preserve `Authorization`, `X-VeyShell-Create`, `If-Match`, `If-None-Match` and response `ETag`. Replace incoming `X-Real-IP` at the trusted edge. Disable request logging, caching and redirects on the API. Forward `/sync/v1/vault/*`, `/sync/v2/vault/*` and `/healthz` unchanged. The setup script uses the default HTTPS port. A manually configured alternate port must be included in the setup string, e.g. `sync.example.org:8443#…`. Raw IPs, URL paths and insecure HTTP are rejected.
 
 If creation fails after sending a request, first check whether the vault exists by downloading it. If no vault was created, keep the local data, unlink and create again with the current setup code. If two devices edit the list, compare copies before replacing either. Revision conflicts prevent silent overwrites.
 

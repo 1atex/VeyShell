@@ -171,7 +171,7 @@ impl View {
             || self
                 .devices
                 .as_ref()
-                .is_some_and(|d| link.is_none_or(|l| d.version != l.revision))
+                .is_some_and(|d| link.is_none_or(|l| d.version < l.revision))
         {
             self.devices = None;
         }

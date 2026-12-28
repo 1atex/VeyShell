@@ -33,7 +33,7 @@ Open up to eight SSH tabs. Split two sessions side by side with <kbd>Ctrl</kbd> 
 
 ## Sync on your own server · Preview
 
-Keep the server list on one device, use VeyShell sync, or run the [open-source vault](selfhost/) on your own Linux host. The preview clients for Windows, iOS, Android and Linux encrypt profiles before upload. Saved passwords and exportable SSH keys require a separate opt-in. Self-hosted vaults work without Google or a VeyShell account.
+Keep the server list on one device, use VeyShell sync, or run the [open-source vault](selfhost/) on your own Linux host. The preview clients for Windows, iOS, Android and Linux encrypt profiles before upload. Saved passwords and exportable SSH keys require a separate opt-in. Self-hosted vaults work without Google or a VeyShell account. [Individual device access](selfhost/README.md#revoke-one-device) lets the owner revoke one pairing code and rotate the vault encryption key while keeping the other devices connected.
 
 Start with the [English deployment guide](selfhost/README.md) or [инструкция на русском](selfhost/README.ru.md). Both cover the data visible to the operator, pairing, backups and recovery. Use the clients from this branch. The stable Windows 2.5.4 download and the standalone legacy bridge do not support private vaults.
 

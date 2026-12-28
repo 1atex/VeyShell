@@ -357,10 +357,14 @@ pub(super) fn update(
     )?;
     exchange(keys, Request::Put(expected, &body, None)).map(|r| r.0)
 }
-pub(crate) fn list(key: &str, expected: u64) -> Result<Vec<Device>, String> {
+pub(crate) fn list(key: &str, minimum: u64) -> Result<(u64, Vec<Device>), String> {
     let keys = derive(key)?;
     owner(&keys)?;
-    Ok(fetch(&keys, expected)?.devices)
+    let (version, blob) = exchange(&keys, Request::Get)?;
+    if version < minimum {
+        return Err(conflict());
+    }
+    Ok((version, open(&keys, &blob, version)?.devices))
 }
 pub(crate) enum Change {
     Add(String),

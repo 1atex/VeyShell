@@ -92,7 +92,7 @@ struct VeySync: View {
         .sheet(item: $sheet, onDismiss: finishSheet) { mode in
             if mode == .scan {
                 VeyScanner(model: model, join: { code in
-                    guard sheet == .scan, model.canJoin, model.hosts.isEmpty else { sheet = nil; return }
+                    guard sheet == .scan, model.canJoin, model.hosts.isEmpty || replace else { sheet = nil; return }
                     key = code
                     withSecrets = scanSecrets
                     requestJoin()
@@ -264,17 +264,17 @@ struct VeySync: View {
                 }
                 Text(linkHint).font(.subheadline).foregroundColor(muted)
                 if model.canJoin {
-                    if model.hosts.isEmpty {
+                    Group {
                         control(title(.scan), "qrcode.viewfinder", primary: true) { scanOptions = true }
                             .confirmationDialog(tr("What should sync?", "Что синхронизировать?"),
                                                 isPresented: $scanOptions, titleVisibility: .visible) {
                                 Button(tr("Servers, passwords and keys", "Серверы, пароли и ключи")) {
                                     scanSecrets = true
-                                    run(.scan)
+                                    beginScan()
                                 }
                                 Button(tr("Servers only", "Только серверы")) {
                                     scanSecrets = false
-                                    run(.scan)
+                                    beginScan()
                                 }
                                 Button(cancel, role: .cancel) {}
                             } message: {
@@ -314,8 +314,8 @@ struct VeySync: View {
                       "Для подключения к существующему хранилищу нужен пустой список. Можно создать новое хранилище для этого списка.")
         }
         if !model.hosts.isEmpty {
-            return tr("Use the previous vault’s recovery key to reconnect this list.",
-                      "Для повторного подключения списка введите ключ прежнего хранилища.")
+            return tr("Use a new device code or a key for the same vault to reconnect this list.",
+                      "Для повторного подключения используйте новый код устройства или ключ того же хранилища.")
         }
         return tr("Open Sync on your other device and show its QR code. For a self-hosted vault, check the address before connecting.",
                   "Откройте синхронизацию на другом устройстве и покажите QR-код. Для своего сервера подтвердите адрес перед подключением.")
@@ -445,8 +445,8 @@ struct VeySync: View {
         let message: String
         switch op {
         case .scan:
-            message = tr("Scan only your own VeyShell code. The list will download immediately and automatic sync will turn on.",
-                         "Сканируйте только свой код VeyShell. Список загрузится сразу, и включится автосинхронизация.") + scope
+            message = tr("Scan a code for your previous vault to replace the local list and enable automatic sync. ",
+                         "Сканирование кода прежнего хранилища заменит локальный список и включит автообмен. ") + localLoss
         case .enableSecrets:
             message = access + tr("\n\nSaved credentials can be replaced during sync.",
                                   "\n\nПри синхронизации сохранённые данные входа могут быть заменены.")
@@ -484,15 +484,19 @@ struct VeySync: View {
         return Alert(title: label, message: Text(message), primaryButton: button, secondaryButton: .cancel(Text(cancel)))
     }
 
+    private func beginScan() {
+        if model.hosts.isEmpty { run(.scan) } else { pending = .scan }
+    }
+
     private func run(_ op: Operation, setup: String? = nil, host: String? = nil) {
         status = nil
         var method = op.rawValue
         var args: [String: Any] = [:]
         switch op {
         case .scan:
-            guard model.canJoin, model.hosts.isEmpty else { return }
+            guard model.canJoin else { return }
             key = ""
-            replace = false
+            replace = !model.hosts.isEmpty
             sheet = .scan
             return
         case .enableSecrets, .disableSecrets:
