@@ -105,6 +105,8 @@ The local MCP server runs over stdio on Windows. A grant lets an agent run comma
 
 Choose **Revoke MCP access** when finished.
 
+[Try the deployment demo](https://veyshell.tech/en/mcp/?utm_source=github) · [Browse agent tools on ToolIndex](https://toolindex.org/)
+
 ## Benchmarks
 
 ### One SSH session in the background
