@@ -22,7 +22,7 @@ jobs:
       matrix:
         include:
           - platform: ios
-            os: macos-26
+            os: macos-15
           - platform: linux
             os: ubuntu-22.04
           - platform: android
