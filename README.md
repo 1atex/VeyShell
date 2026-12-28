@@ -23,6 +23,8 @@
 
 <sub>VeyShell 2.5.3 with simulated servers on localhost · [Still image](assets/terminal.png)</sub>
 
+**MCP** · [Connect an agent](#connect-codex-or-claude-code-over-mcp) · [Try the deployment demo](https://veyshell.tech/en/mcp/?utm_source=github) · [Browse agent tools on ToolIndex](https://toolindex.org/)
+
 ## Install on Windows
 
 Choose the [x64 installer or portable ZIP](https://github.com/1atex/VeyShell/releases/latest). For the portable version, extract the entire folder and run `Veyra.exe`. Veyra is the internal executable name.
@@ -104,8 +106,6 @@ The local MCP server runs over stdio on Windows. A grant lets an agent run comma
 4. For a group, start with `group_info` and specify the target IDs for each command or SFTP upload. Check each result separately.
 
 Choose **Revoke MCP access** when finished.
-
-[Try the deployment demo](https://veyshell.tech/en/mcp/?utm_source=github) · [Browse agent tools on ToolIndex](https://toolindex.org/)
 
 ## Benchmarks
 
