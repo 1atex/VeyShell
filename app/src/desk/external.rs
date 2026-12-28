@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    external::{LaunchError, Protocol, available, launch, valid_host},
+    external::{LaunchError, Protocol, hostname, valid_host},
     native::dialog,
 };
 use veyra_i18n::tr;
@@ -27,7 +27,6 @@ impl Desk {
         };
         let protocol = PROTOCOLS[0];
         self.edit(ExternalProtocol(0), vec![host, protocol.port().to_string()]);
-        self.external_available = available(protocol);
     }
 
     pub(super) fn select_external(&mut self, i: usize) {
@@ -41,7 +40,6 @@ impl Desk {
             self.edit[1] = protocol.port().to_string();
             self.kind = ExternalProtocol(i);
         }
-        self.external_available = available(protocol);
         self.panel = Some(Panel::Editor);
     }
 }
@@ -59,23 +57,17 @@ fn endpoint(host: &str, port: &str) -> Result<u16, LaunchError> {
         .ok_or(LaunchError::InvalidPort)
 }
 
-fn error_text(client: &str, error: LaunchError) -> String {
+fn error_text(error: LaunchError) -> String {
     match error {
         LaunchError::InvalidHost => tr!("Укажите IP-адрес или имя сервера без протокола").into(),
         LaunchError::InvalidPort => tr!("Введите порт от 1 до 65535.").into(),
-        LaunchError::NotInstalled => tr!(format!(
-            "Не найден {client}. Установите клиент в стандартную папку и повторите попытку."
-        )),
-        LaunchError::StartFailed => tr!(format!(
-            "Не удалось открыть {client}. Проверьте установку и права на запуск."
-        )),
     }
 }
 
 fn safety_note(protocol: Protocol) -> &'static str {
     match protocol {
         Protocol::Rdp => tr!("Проверьте сертификат сервера в окне RDP."),
-        Protocol::Vnc => tr!("VNC может работать без шифрования. Проверьте настройки TLS."),
+        Protocol::Vnc => tr!("Экран и ввод без шифрования. Сервер не проверяется."),
         Protocol::Telnet | Protocol::Raw => tr!("Нет шифрования. Пароли и команды видны в сети."),
     }
 }
@@ -85,7 +77,6 @@ impl Workspace {
         let d = &mut self.desk;
         let ExternalProtocol(i) = d.kind else { return };
         let protocol = PROTOCOLS[i];
-        let client = protocol.client();
         let host = d.edit[0].trim();
         d.panel = Some(Panel::Editor);
         let port = match endpoint(host, d.edit[1].trim()) {
@@ -93,37 +84,42 @@ impl Workspace {
             Err(error) => {
                 d.edit_idx = usize::from(error == LaunchError::InvalidPort);
                 d.select_all = true;
-                dialog(self.hwnd, &error_text(client, error), MB_ICONWARNING);
+                dialog(self.hwnd, &error_text(error), MB_ICONWARNING);
                 return;
             }
         };
-        d.external_available = available(protocol);
-        if !d.external_available {
-            dialog(
-                self.hwnd,
-                &error_text(client, LaunchError::NotInstalled),
-                MB_ICONWARNING,
-            );
-            return;
-        }
         let label = protocol.label();
+        let host = hostname(host).unwrap().to_owned();
         let note = safety_note(protocol);
         let message = tr!(format!(
-            "Открыть {label} через {client}?\n\nСервер: {host}\nПорт: {port}\n\nКлиент подключится напрямую, без SSH-шлюза. VeyShell передаст только адрес и порт.\n\n{note}"
+            "Открыть {label} во вкладке?\n\nСервер: {host}\nПорт: {port}\n\n{note}"
         ));
-        if dialog(
-            self.hwnd,
-            &message,
-            MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING,
-        ) != IDYES
-        {
-            return;
-        }
-        match launch(protocol, host, port) {
-            Ok(()) => d.panel = None,
-            Err(error) => {
-                dialog(self.hwnd, &error_text(client, error), MB_ICONWARNING);
+        let password = if protocol == Protocol::Vnc {
+            let hint = tr!("Пароль VNC до 8 байт. Для входа без пароля оставьте поле пустым.");
+            let Some(password) =
+                crate::native::vnc_password(self.hwnd, &format!("{message}\n\n{hint}"))
+            else {
+                return;
+            };
+            if password.len() > 8 {
+                dialog(self.hwnd, hint, MB_ICONWARNING);
+                return;
             }
+            password
+        } else {
+            if protocol != Protocol::Rdp
+                && dialog(
+                    self.hwnd,
+                    &message,
+                    MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING,
+                ) != IDYES
+            {
+                return;
+            }
+            Default::default()
+        };
+        if let Err(message) = self.open_embedded(protocol, &host, port, password) {
+            dialog(self.hwnd, &message, MB_ICONWARNING);
         }
     }
 }
@@ -138,27 +134,18 @@ impl Frame<'_> {
             ExternalProtocol,
         );
         let protocol = PROTOCOLS[i];
-        let client = protocol.client();
-        let status = if self.d.external_available {
-            tr!(format!("{client} · напрямую, без SSH-шлюза"))
-        } else {
-            tr!(format!("{client} не найден · установите клиент"))
-        };
+        let status = tr!("Во вкладке VeyShell · напрямую, без SSH-шлюза");
         let card = rect(x, y + 265., w, 82.);
         self.c.fill(card, 18., self.p.warm);
         self.c.label(
             rect(x + 14., card.y + 7., w - 28., 24.),
-            &status,
+            status,
             Font::Heavy,
-            if self.d.external_available {
-                self.p.fg
-            } else {
-                self.p.error
-            },
+            self.p.fg,
         );
         self.small(
             rect(x + 14., card.y + 30., w - 28., 21.),
-            tr!("VeyShell передаст только адрес и порт."),
+            tr!("Пароли и ключи SSH не используются."),
         );
         self.c.label(
             rect(x + 14., card.y + 51., w - 28., 21.),
@@ -185,6 +172,100 @@ impl Frame<'_> {
             "chevron_right",
             true,
         );
+    }
+}
+
+impl Desk {
+    pub(crate) fn embedded_visible(&self) -> bool {
+        self.page == Terminal && self.panel.is_none() && !self.strip.active()
+    }
+
+    pub(crate) fn embedded_pane(&self) -> Rect {
+        let b = self.body();
+        rect(b.x, b.y + 64., b.w, (b.h - 64.).max(1.))
+    }
+
+    pub(crate) fn embedded_layout(&self, layout: &mut Layout) {
+        let p = self.embedded_pane();
+        layout.set_grid(
+            rect(p.x + 16., p.y + 14., p.w - 32., p.h - 28.),
+            self.metrics,
+        );
+    }
+}
+
+impl Frame<'_> {
+    pub(super) fn embedded(&self) {
+        use crate::embedded::Connection;
+        let tab = &self.app.tabs[self.app.current];
+        let Some(session) = tab.embedded.as_deref() else {
+            return;
+        };
+        let b = self.d.body();
+        let pane = self.d.embedded_pane();
+        let (c, p) = (self.c, &self.p);
+        let text = matches!(session, Connection::Text(_));
+        let icon = if text { "terminal" } else { "desktop_windows" };
+        let mark = rect(b.x + 5., b.y + 9., 44., 44.);
+        c.shape(mark, 3, 3, 1., p.fg);
+        c.symbol(icon, mark, 22., p.on);
+        let end = b.x + b.w;
+        let span = (b.w - 290.).max(1.);
+        c.label(
+            rect(b.x + 60., b.y + 6., span, 26.),
+            &tab.view.account,
+            Font::Label,
+            p.ink,
+        );
+        let status = session.status();
+        let info = if text {
+            format!(
+                "{}  ·  {}  ·  {}",
+                tab.view.endpoint,
+                status,
+                tr!("Без шифрования")
+            )
+        } else {
+            format!("{}  ·  {status}", tab.view.endpoint)
+        };
+        c.label(
+            rect(b.x + 60., b.y + 31., span, 24.),
+            &info,
+            Font::Caption,
+            if session.finished() { p.error } else { p.sub },
+        );
+        self.button(
+            rect(end - 217., b.y + 10., 45., 42.),
+            Zoom,
+            "",
+            if self.d.zoom {
+                "close_fullscreen"
+            } else {
+                "open_in_full"
+            },
+            self.d.zoom,
+        );
+        self.button(
+            rect(end - 164., b.y + 10., 160., 42.),
+            Disconnect,
+            tr!("Закрыть вкладку"),
+            "close",
+            false,
+        );
+        if text {
+            c.fill(pane, 20., p.hover);
+            self.d.background.terminal(c, pane.inset(1.), 19.);
+            crate::scene::draw_terminal(c, &self.app.layout, &tab.term);
+        } else {
+            c.fill(pane, 0., 0x101216);
+            if let Connection::Vnc(client, _) = session
+                && let Some(frame) = client.frame()
+            {
+                c.desktop(frame.fit(pane), frame.width, frame.height, &frame.bgra);
+            } else {
+                c.center(pane, status, Font::Label, 0xe6e7ea);
+            }
+        }
     }
 }
 

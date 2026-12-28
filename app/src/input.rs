@@ -16,7 +16,7 @@ impl Workspace {
             || self.selecting
             || self.desk.down.is_some()
             || self.tabs[self.current].view.pressed.is_some()
-            || !self.tabs[self.current].has_terminal()
+            || !self.tabs[self.current].text_surface()
             || (self.on_desk() && !self.live_term())
             || pressed(VK_SHIFT)
         {
@@ -43,13 +43,8 @@ impl Workspace {
         if event == Pointer::Press {
             focus(self.hwnd);
         }
-        let tab = &mut self.tabs[self.current];
-        let count = report.len();
-        if count > 0
-            && let Some(s) = &tab.session
-            && s.send(veyra_ssh::Input::Data(report))
-        {
-            tab.view.sent += count;
+        if !report.is_empty() {
+            self.write(self.current, report);
         }
         true
     }
@@ -58,7 +53,7 @@ impl Workspace {
         if self.transcript_input(m) {
             return true;
         }
-        if self.tab_input(m) {
+        if self.tab_input(m) || self.vnc_input(m) {
             return true;
         }
         if m.message == WM_KEYDOWN
@@ -80,7 +75,7 @@ impl Workspace {
                     return true;
                 }
                 VK_W if pressed(VK_SHIFT)
-                    || (m.hwnd == self.hwnd && !self.tabs[self.current].has_terminal()) =>
+                    || (m.hwnd == self.hwnd && !self.tabs[self.current].text_surface()) =>
                 {
                     if first {
                         self.close_tab()
@@ -109,7 +104,7 @@ impl Workspace {
         if m.message == WM_KEYDOWN
             || (m.message == WM_SYSKEYDOWN
                 && m.wParam.0 == VK_F10.0 as usize
-                && self.tabs[self.current].has_terminal()
+                && self.tabs[self.current].text_surface()
                 && !pressed(VK_MENU))
         {
             if self.tabs[self.current].verification.is_some() {

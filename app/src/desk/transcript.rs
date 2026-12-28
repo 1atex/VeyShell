@@ -252,12 +252,8 @@ impl Workspace {
                 row,
                 pressed(VK_CONTROL),
                 pressed(VK_MENU),
-            ) && let Some(s) = &t.session
-            {
-                let len = bytes.len();
-                if s.send(veyra_ssh::Input::Data(bytes)) {
-                    t.view.sent += len;
-                }
+            ) {
+                self.write(i, bytes);
             }
         } else {
             t.term.scroll(steps);
@@ -269,7 +265,7 @@ impl Workspace {
         if m.hwnd != self.hwnd
             || self.desk.panel.is_some()
             || self.connecting_form()
-            || !self.tabs[self.current].has_terminal()
+            || !self.tabs[self.current].text_surface()
             || (self.on_desk() && !self.live_term())
             || self.tabs[self.current].verification.is_some()
         {
@@ -357,8 +353,12 @@ impl Workspace {
                     self.tabs[self.current].term.scroll(max as i32);
                 }
                 VK_END if !term.alternate() => self.tabs[self.current].term.follow(),
-                VK_Y if pressed(VK_CONTROL) => self.copy_output(1),
-                VK_O if pressed(VK_CONTROL) => self.open_output(),
+                VK_Y if pressed(VK_CONTROL) && self.tabs[self.current].has_terminal() => {
+                    self.copy_output(1)
+                }
+                VK_O if pressed(VK_CONTROL) && self.tabs[self.current].has_terminal() => {
+                    self.open_output()
+                }
                 _ => return false,
             }
             self.redraw();
@@ -409,6 +409,9 @@ impl Workspace {
             }
             self.redraw();
             return true;
+        }
+        if self.tabs[self.current].embedded.is_some() {
+            return false;
         }
         if (m.message == WM_RBUTTONUP && self.layout.grid.contains(x, y))
             || (m.message == WM_LBUTTONDOWN && menu.button.contains(x, y))

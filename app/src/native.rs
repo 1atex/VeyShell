@@ -19,7 +19,8 @@ use zeroize::Zeroizing;
 mod modal;
 pub use modal::challenge;
 pub(crate) use modal::{
-    account_passphrase, device_name, offer_update, progress, recovery_key, setup_code, wrap_text,
+    account_passphrase, device_name, offer_update, progress, recovery_key, setup_code,
+    vnc_password, wrap_text,
 };
 
 pub struct Fields {

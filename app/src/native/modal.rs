@@ -19,6 +19,10 @@ pub(super) fn show(owner: HWND, text: &str, style: MESSAGEBOX_STYLE) -> MESSAGEB
     show_inner(owner, text, style, Mode::Plain).0
 }
 
+pub(crate) fn vnc_password(owner: HWND, text: &str) -> Option<Zeroizing<String>> {
+    show_inner(owner, text, MB_YESNO | MB_ICONQUESTION, Mode::Vnc).1
+}
+
 pub fn challenge(owner: HWND, text: &str) -> Option<Zeroizing<String>> {
     show_inner(owner, text, MB_YESNO | MB_ICONQUESTION, Mode::Secret).1
 }
@@ -44,6 +48,7 @@ enum Mode<'a> {
     Passphrase,
     Plain,
     Secret,
+    Vnc,
     Recovery,
     Setup,
     Update,
@@ -86,7 +91,12 @@ fn show_inner(
         let enabled = IsWindowEnabled(owner).as_bool();
         let mut input = if matches!(
             mode,
-            Mode::Secret | Mode::Recovery | Mode::Passphrase | Mode::Setup | Mode::DeviceName
+            Mode::Secret
+                | Mode::Vnc
+                | Mode::Recovery
+                | Mode::Passphrase
+                | Mode::Setup
+                | Mode::DeviceName
         ) {
             let Ok(child) = CreateWindowExW(
                 Default::default(),
@@ -284,7 +294,10 @@ fn run(
                     } else {
                         tr!("Обновить")
                     }
-                } else if matches!(mode, Mode::Passphrase | Mode::Setup | Mode::DeviceName) {
+                } else if matches!(
+                    mode,
+                    Mode::Vnc | Mode::Passphrase | Mode::Setup | Mode::DeviceName
+                ) {
                     tr!("Продолжить")
                 } else if matches!(mode, Mode::Recovery) {
                     tr!("Сверить")

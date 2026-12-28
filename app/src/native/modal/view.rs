@@ -286,6 +286,7 @@ impl<'a> View<'a> {
             MB_ICONQUESTION if matches!(mode, Mode::Setup) => {
                 ("key", tr!("Свой сервер синхронизации"), p.fg)
             }
+            MB_ICONQUESTION if matches!(mode, Mode::Vnc) => ("key", "VNC", p.fg),
             MB_ICONQUESTION if self.input.is_some() => ("key", tr!("Вход по SSH"), p.fg),
             MB_ICONQUESTION => ("help", tr!("Подтверждение"), p.fg),
             _ => ("notifications", tr!("Уведомление"), p.fg),

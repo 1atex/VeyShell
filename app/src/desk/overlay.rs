@@ -188,6 +188,7 @@ impl Frame<'_> {
         let items = [
             (Login, "add", tr!("Добавить сервер")),
             (Show(Panel::Pick), "terminal", tr!("Открыть сеанс")),
+            (External(None), "conversion_path", external::LABEL),
             (Import, "download", tr!("Импортировать серверы")),
             (Go(Settings), "settings", tr!("Настройки")),
             (
@@ -203,7 +204,7 @@ impl Frame<'_> {
             ),
             (BulkAccess, "key", tr!("Доступ к серверам")),
         ];
-        let area = popup_bounds(rect(77., 67., 306., 426.), d.width, d.height);
+        let area = popup_bounds(rect(77., 67., 306., 476.), d.width, d.height);
         self.dialog_surface(area);
         self.bind(area, Surface);
         for (i, item) in items.into_iter().enumerate() {
@@ -213,10 +214,10 @@ impl Frame<'_> {
             if t == 0. {
                 continue;
             }
-            let top = area.y + 10. + i as f32 * 50. + if i >= 4 { 9. } else { 0. };
+            let top = area.y + 10. + i as f32 * 50. + if i >= 5 { 9. } else { 0. };
             let r = rect(area.x + 10., top, area.w - 20., 47.);
             c.transform(r, 0.94 + 0.06 * t, (t - 1.) * 6.);
-            self.menu_row(r, item, i % 4 == 0, i % 4 == 3);
+            self.menu_row(r, item, matches!(i, 0 | 5), matches!(i, 4 | 8));
             c.reset_transform();
         }
     }

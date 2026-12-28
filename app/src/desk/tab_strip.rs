@@ -25,6 +25,12 @@ enum Gesture {
 #[derive(Default)]
 pub(super) struct Strip(Option<Gesture>);
 
+impl Strip {
+    pub(super) fn active(&self) -> bool {
+        self.0.is_some()
+    }
+}
+
 pub(crate) fn pin(c: &Canvas, tab: Rect, color: u32) {
     if tab.w < 52. {
         c.fill(

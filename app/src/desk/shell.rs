@@ -222,12 +222,23 @@ impl Frame<'_> {
         let height = ((d.height - 153.) / RAIL.len() as f32).min(65.);
         for (i, (page, icon, title)) in RAIL.into_iter().enumerate() {
             if d.page == Terminal
+                && self.app.tabs[self.app.current].embedded.is_some()
+                && !matches!(page, Servers | Terminal | Settings)
+            {
+                continue;
+            }
+            if d.page == Terminal
                 && d.custom.ssh_only
                 && matches!(page, Tunnels | History | Snippets)
             {
                 continue;
             }
-            let y = if i < 7 {
+            let y = if d.page == Terminal
+                && self.app.tabs[self.app.current].embedded.is_some()
+                && page == Terminal
+            {
+                147. + height
+            } else if i < 7 {
                 147. + i as f32 * height
             } else {
                 d.height - 6. - (RAIL.len() - i) as f32 * height

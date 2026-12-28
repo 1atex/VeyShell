@@ -125,7 +125,7 @@ impl Workspace {
         };
         let tab = &self.tabs[self.current];
         if tab.verification.is_some()
-            || !tab.has_terminal()
+            || !tab.text_surface()
             || (self.on_desk() && !self.live_term())
         {
             return false;

@@ -155,8 +155,12 @@ impl Workspace {
         }
         if self.on_desk() {
             l.buttons.clear();
-            if self.tabs[self.current].has_terminal() {
-                self.desk.terminal_layout(&mut l)
+            if self.tabs[self.current].text_surface() {
+                if self.tabs[self.current].embedded.is_some() {
+                    self.desk.embedded_layout(&mut l);
+                } else {
+                    self.desk.terminal_layout(&mut l);
+                }
             }
         }
         if self.connecting_form() {
@@ -193,7 +197,7 @@ impl Workspace {
                 let c = &self.canvas;
                 if self.on_desk() || self.connecting_form() {
                     self.draw_desk(c);
-                    if self.live_term() {
+                    if self.live_term() && self.tabs[self.current].embedded.is_none() {
                         self.draw_transcript(c);
                     }
                     return c.finish();
@@ -233,7 +237,7 @@ impl Workspace {
         Ok(())
     }
     pub fn send(&mut self, bytes: Vec<u8>) {
-        if !self.tabs[self.current].has_terminal() {
+        if !self.tabs[self.current].text_surface() {
             return;
         }
         let enter =
@@ -244,8 +248,19 @@ impl Workspace {
         self.tabs[self.current].term.follow();
         self.redraw()
     }
-    fn write(&mut self, i: usize, bytes: Vec<u8>) -> bool {
+    pub(crate) fn write(&mut self, i: usize, bytes: Vec<u8>) -> bool {
         let t = &mut self.tabs[i];
+        if let Some(text) = t.text_connection() {
+            let count = bytes.len();
+            if text.send(bytes) {
+                t.view.sent += count;
+                return true;
+            }
+            if text.online() {
+                dialog(self.hwnd, tr!("Очередь ввода переполнена"), MB_ICONWARNING);
+            }
+            return false;
+        }
         if let Some(s) = &t.session {
             let count = bytes.len();
             let entered = bytes.iter().any(|b| matches!(b, b'\r' | b'\n' | 3));
@@ -582,6 +597,14 @@ impl Workspace {
             )
         {
             return;
+        }
+        if t.embedded.is_some() {
+            match id {
+                Button::Submit | Button::CancelForm | Button::Reject => return self.close_tab(),
+                Button::Expand => return self.desk_action(crate::desk::Act::Zoom),
+                Button::Split | Button::Enroll | Button::Help => return,
+                _ => {}
+            }
         }
         match id {
             Button::NewTab => self.new_tab(),

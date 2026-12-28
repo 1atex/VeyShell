@@ -226,7 +226,7 @@ impl Canvas {
     }
 
     fn bitmap(&self, size: D2D_SIZE_U, data: &[u8]) -> Option<ID2D1Bitmap> {
-        if data.len() != (size.width * size.height * 4) as usize {
+        if data.len() != size.width.checked_mul(size.height)?.checked_mul(4)? as usize {
             return None;
         }
         let props = D2D1_BITMAP_PROPERTIES {
@@ -243,6 +243,28 @@ impl Canvas {
                 .ok()
         }
     }
+    /// Draw a packed, opaque BGRA desktop in logical coordinates.
+    pub fn desktop(&self, r: Rect, width: u16, height: u16, bgra: &[u8]) {
+        let size = D2D_SIZE_U {
+            width: width.into(),
+            height: height.into(),
+        };
+        if width != 0
+            && height != 0
+            && let Some(bitmap) = self.bitmap(size, bgra)
+        {
+            unsafe {
+                self.target.DrawBitmap(
+                    &bitmap,
+                    Some(&r.native()),
+                    1.,
+                    D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
+                    None,
+                );
+            }
+        }
+    }
+
     pub fn flag(&self, r: Rect, index: usize) {
         let mut atlas = self.flags.borrow_mut();
         let size = D2D_SIZE_U {

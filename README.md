@@ -33,18 +33,20 @@ Open up to eight SSH tabs. Split two sessions side by side with <kbd>Ctrl</kbd> 
 
 ## Other connections on Windows
 
-Right-click a server or press <kbd>Ctrl</kbd> + <kbd>K</kbd> and choose **RDP · VNC · Telnet · Raw TCP**. Review the destination, set the port and confirm. VeyShell opens a separate client using the address and port. It never passes your saved SSH login or keys. These connections go directly to the host, bypassing SSH jump hosts and tunnels.
+Use the **+** menu, press <kbd>Ctrl</kbd> + <kbd>K</kbd> or right-click a saved server and choose **RDP · VNC · Telnet · Raw TCP**. Choose the protocol, check the address and port, then select **Open**. Each connection runs in its own VeyShell tab. Switching tabs keeps the connection open. Closing the tab disconnects immediately.
 
-| Protocol | External client | Default port |
+| Protocol | In the Windows client since 2.6.1 | Default port |
 | --- | --- | ---: |
-| RDP | Windows Remote Desktop (mstsc) | 3389 |
-| VNC | TigerVNC Viewer | 5900 |
-| Telnet | PuTTY | 23 |
-| Raw TCP | PuTTY | 80 |
+| RDP | Windows Remote Desktop control with Windows credential prompt and smart sizing | 3389 |
+| VNC | RFB 3.3, 3.7 and 3.8 with Raw encoding, keyboard, mouse and desktop resizing | 5900 |
+| Telnet | Terminal with echo negotiation, terminal type and window size updates | 23 |
+| Raw TCP | Text terminal without Telnet negotiation | 80 |
 
-![A Telnet connection to a simulated lab router showing the destination, client and warning before launch](assets/other-connections.png)
+No extra viewer or terminal installation is required on a standard Windows system. RDP needs the Windows Remote Desktop ActiveX component. Verify the server certificate before signing in. Redirection of the clipboard, drives, printers and local devices is disabled.
 
-Install PuTTY or TigerVNC in the default Program Files directory to use its shortcuts. Telnet and raw TCP have no built-in encryption. Use SSH for passwords and private data.
+VNC accepts a classic VNC password of up to 8 UTF-8 bytes. Leave it empty only for a server configured without authentication. VNC has no TLS or clipboard sharing in this version. **VNC, Telnet and Raw TCP traffic is unencrypted.** Use a trusted private network or a protected tunnel. These connections go directly to the address you enter and do not inherit SSH gateway settings, passwords or keys.
+
+![Open a Telnet connection in a VeyShell tab](assets/other-connections.png)
 
 ## Sync on your own server
 

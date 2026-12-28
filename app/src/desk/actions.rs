@@ -60,7 +60,7 @@ impl Desk {
             Ops(crate::toolbox::Action::Change(..) | crate::toolbox::Action::Describe(_))
         )
     }
-    pub(super) fn go(&mut self, page: Page) {
+    pub(crate) fn go(&mut self, page: Page) {
         self.page = page;
         self.panel = None;
         self.zoom = false;
@@ -535,7 +535,7 @@ impl Workspace {
             }
             RealTab(i) => {
                 self.switch(i);
-                if self.tabs[i].is_online() {
+                if self.tabs[i].is_online() || self.tabs[i].embedded.is_some() {
                     self.show_desk(self.tabs[i].home())
                 } else {
                     self.desk.go(Connect);
@@ -1115,7 +1115,12 @@ impl Workspace {
                         }
                         return true;
                     }
-                    if live && ctrl && pressed(VK_SHIFT) && k == VK_F {
+                    if live
+                        && self.tabs[self.current].has_terminal()
+                        && ctrl
+                        && pressed(VK_SHIFT)
+                        && k == VK_F
+                    {
                         if m.lParam.0 & (1 << 30) == 0 {
                             self.desk_action(DockFiles);
                         }

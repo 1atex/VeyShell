@@ -50,6 +50,8 @@ pub struct Tab {
     pub monitor: crate::desk::Monitor,
     pub term: Terminal,
     pub view: View,
+    pub embedded: Option<Box<crate::embedded::Connection>>,
+    pub remote_ready: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     pub session: Option<Session>,
     pub browser: Option<crate::desk::Browser>,
     pub routes: crate::desk::Routes,
@@ -75,6 +77,8 @@ impl Tab {
             monitor: Default::default(),
             term: Terminal::new(layout.size),
             view: View::default(),
+            embedded: None,
+            remote_ready: None,
             session: None,
             verification: None,
             browser: None,
@@ -104,6 +108,9 @@ impl Tab {
             return;
         }
         let s = self.term.size();
+        if let Some(text) = self.text_connection() {
+            text.resize(s.cols as u16, s.rows as u16);
+        }
         if let Some(session) = &self.session {
             session.send(Input::Resize(s.cols as u32, s.rows as u32));
         }
@@ -129,7 +136,7 @@ impl Tab {
         }
     }
     pub fn is_online(&self) -> bool {
-        self.view.phase == Phase::Online
+        self.embedded.is_none() && self.view.phase == Phase::Online
     }
     pub fn display_title(&self) -> &str {
         if let Some(p) = &self.selected
@@ -254,6 +261,7 @@ impl Workspace {
     }
 
     fn stash(&mut self) {
+        self.leave_embedded();
         self.transcript = Default::default();
         self.desk.clear_api_key();
         self.tabs[self.current].assistant.clear_preview();
@@ -274,7 +282,7 @@ impl Workspace {
         }
         self.fields.enable(!t.view.busy());
         if self.split.is_none() {
-            self.desk.page = if t.is_online() {
+            self.desk.page = if t.is_online() || t.embedded.is_some() {
                 t.home()
             } else {
                 crate::desk::Page::Connect
@@ -384,17 +392,22 @@ impl Workspace {
         if placeholder {
             self.tabs.push(Tab::new(&self.layout));
         }
-        if self.closed.0.len() == LIMIT {
-            self.closed.0.pop_front();
+        // A closed desktop or plaintext socket must stop immediately, even during undo grace.
+        if tab.embedded.is_some() {
+            drop(tab);
+        } else {
+            if self.closed.0.len() == LIMIT {
+                self.closed.0.pop_front();
+            }
+            self.closed.0.push_back(ClosedTab {
+                tab,
+                index,
+                page,
+                placeholder,
+                deadline: Instant::now() + GRACE,
+            });
+            self.arm_closed();
         }
-        self.closed.0.push_back(ClosedTab {
-            tab,
-            index,
-            page,
-            placeholder,
-            deadline: Instant::now() + GRACE,
-        });
-        self.arm_closed();
         self.current = if active {
             index_at(&self.tabs, position.min(self.tabs.len() - 1))
         } else {

@@ -6,6 +6,7 @@ mod auth;
 mod backup;
 mod browser;
 mod desk;
+mod embedded;
 mod external;
 mod import;
 mod input;
@@ -32,7 +33,10 @@ use windows::{
     Win32::{
         Foundation::*,
         Graphics::{Dwm::*, Gdi::*},
-        System::{Com::*, LibraryLoader::GetModuleHandleW},
+        System::{
+            LibraryLoader::GetModuleHandleW,
+            Ole::{OleInitialize, OleUninitialize},
+        },
         UI::{HiDpi::*, WindowsAndMessaging::*},
     },
     core::{Result, w},
@@ -66,7 +70,7 @@ fn main() {
 fn run() -> Result<()> {
     unsafe {
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)?;
-        CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
+        OleInitialize(None)?;
         let instance = HINSTANCE(GetModuleHandleW(None)?.0);
         let class = WNDCLASSW {
             lpszClassName: w!("Veyra.Workspace"),
@@ -110,10 +114,16 @@ fn run() -> Result<()> {
         app.start_sync();
         let mut m = MSG::default();
         while app.next_message(&mut m) {
+            if m.hwnd != hwnd && (m.message >= WM_APP || app.rdp_child(&m)) {
+                let _ = TranslateMessage(&m);
+                DispatchMessageW(&m);
+                continue;
+            }
             app.check_code();
             app.expire_closed();
             app.expire_deletions(false);
             match m.message {
+                embedded::READY => app.poll_embedded(),
                 NETWORK => {
                     app.network();
                     app.poll_batch();
@@ -125,7 +135,13 @@ fn run() -> Result<()> {
                     app.poll_update();
                     app.poll_sync();
                 }
-                HIDE_CODE => app.hide_code(),
+                HIDE_CODE => {
+                    app.release_vnc_input();
+                    app.hide_code();
+                }
+                WM_TIMER if m.hwnd == hwnd && m.wParam.0 == embedded::STATUS_TIMER => {
+                    app.poll_rdp()
+                }
                 WM_TIMER if m.hwnd == hwnd && m.wParam.0 == desk::sync::TIMER => app.start_sync(),
                 WM_TIMER if m.hwnd == hwnd && m.wParam.0 == desk::sync::QR_TIMER => app.hide_code(),
                 EXIT_REQUEST => {
@@ -136,7 +152,9 @@ fn run() -> Result<()> {
                     {
                         app.expire_deletions(true);
                         app.clear_banner();
+                        app.tabs.clear();
                         DestroyWindow(hwnd)?;
+                        break;
                     }
                 }
                 SETTINGS_CHANGED => {
@@ -160,6 +178,7 @@ fn run() -> Result<()> {
                 WM_PAINT if m.hwnd == hwnd => {
                     let mut ps = PAINTSTRUCT::default();
                     BeginPaint(hwnd, &mut ps);
+                    app.sync_embedded();
                     app.begin_frame();
                     let result = app.paint();
                     let _ = EndPaint(hwnd, &ps);
@@ -174,7 +193,7 @@ fn run() -> Result<()> {
         }
         drop(app);
         veyra_ssh::finish_x11();
-        CoUninitialize();
+        OleUninitialize();
         Ok(())
     }
 }
@@ -246,7 +265,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
             WM_ENABLE if wp.0 != 0 => post(NETWORK),
 
             WM_ACTIVATEAPP if wp.0 == 0 => post(HIDE_CODE),
-            WM_SETFOCUS | WM_KILLFOCUS | WM_COMMAND => post(REDRAW),
+            WM_SETFOCUS | WM_KILLFOCUS | WM_CAPTURECHANGED | WM_COMMAND => post(REDRAW),
             WM_DPICHANGED => {
                 let r = *(lp.0 as *const RECT);
                 let _ = SetWindowPos(

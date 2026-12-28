@@ -354,7 +354,6 @@ pub struct Desk {
     caret: usize,
     select_all: bool,
     kind: Act,
-    external_available: bool,
     notice: String,
     pub hover: Option<Act>,
     pub down: Option<Act>,
@@ -422,7 +421,6 @@ impl Desk {
             caret: 0,
             select_all: false,
             kind: SearchHost,
-            external_available: false,
             notice: String::new(),
             hover: None,
             down: None,
@@ -580,7 +578,7 @@ impl Workspace {
     pub fn live_term(&self) -> bool {
         self.on_desk()
             && self.desk.page == Terminal
-            && self.tabs[self.current].has_terminal()
+            && self.tabs[self.current].text_surface()
             && self.desk.panel.is_none()
     }
     pub fn draw_desk(&self, c: &Canvas) {
@@ -598,6 +596,7 @@ impl Workspace {
         match d.page {
             Servers | Connect => ui.servers(b, hosts),
             Settings => ui.settings(b),
+            Terminal if self.tabs[self.current].embedded.is_some() => ui.embedded(),
             Terminal if self.tabs[self.current].has_terminal() => ui.terminal(),
             Sftp if self.tabs[self.current].browser.is_some() => ui.files(b),
             Tunnels => ui.routes(b),
