@@ -16,6 +16,7 @@ dependencies:
   path_provider: ^2.1.5
   xterm: 4.0.0
   qr: 4.0.1
+  url_launcher: ^6.3.3
 dev_dependencies:
   flutter_test:
     sdk: flutter

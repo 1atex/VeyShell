@@ -1,11 +1,14 @@
 import 'package:flutter/material.dart';
 
+import '../google.dart';
 import '../library.dart';
+import 'google_card.dart';
 import 'pairing.dart';
 import 'style.dart';
 
 class SyncPage extends StatefulWidget {
-  const SyncPage(this.library, {super.key});
+  const SyncPage(this.library, {super.key, this.account});
+  final GoogleAccount? account;
   final HostLibrary library;
   @override
   State<SyncPage> createState() => _SyncPageState();
@@ -80,20 +83,27 @@ class _SyncPageState extends State<SyncPage> {
     );
   }
 
-  Future<void> join() async {
+  Future<void> join([String? restored]) async {
     final t = context.tr;
     final success = t('Server list restored.', 'Список серверов восстановлен.');
-    var text = '';
+    var text = restored ?? '';
     var share = false;
-    final key = await showDialog<String>(
-      context: context,
-      builder: (c) {
-        return AlertDialog(
-          scrollable: true,
-          title: Text(t('Link this device', 'Подключить устройство')),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
+    var accepted = false;
+    await showPrivateDialog(context, (c) {
+      return AlertDialog(
+        scrollable: true,
+        title: Text(t('Link this device', 'Подключить устройство')),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (restored != null)
+              Text(
+                t(
+                  'Vault key unlocked. Choose whether to include SSH logins on this device.',
+                  'Ключ хранилища получен. Выберите, нужны ли данные входа SSH на этом устройстве.',
+                ),
+              )
+            else
               TextField(
                 obscureText: true,
                 autocorrect: false,
@@ -104,36 +114,40 @@ class _SyncPageState extends State<SyncPage> {
                   labelText: t('Recovery key', 'Ключ восстановления'),
                 ),
               ),
-              StatefulBuilder(
-                builder: (c, update) => CheckboxListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: Text(
-                    t(
-                      'Sync passwords and SSH keys',
-                      'Синхронизировать пароли и SSH-ключи',
-                    ),
+            StatefulBuilder(
+              builder: (c, update) => CheckboxListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text(
+                  t(
+                    'Sync passwords and SSH keys',
+                    'Синхронизировать пароли и SSH-ключи',
                   ),
-                  subtitle: share ? Text(warning) : null,
-                  value: share,
-                  onChanged: (v) => update(() => share = v == true),
                 ),
+                subtitle: share ? Text(warning) : null,
+                value: share,
+                onChanged: (v) => update(() => share = v == true),
               ),
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(c),
-              child: Text(t('Cancel', 'Отмена')),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(c, text.trim()),
-              child: Text(t('Download list', 'Загрузить список')),
             ),
           ],
-        );
-      },
-    );
-    if (!mounted || key == null || key.isEmpty) return;
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(c),
+            child: Text(t('Cancel', 'Отмена')),
+          ),
+          FilledButton(
+            onPressed: () {
+              accepted = true;
+              Navigator.pop(c);
+            },
+            child: Text(t('Download list', 'Загрузить список')),
+          ),
+        ],
+      );
+    });
+    final key = text.trim();
+    if (!mounted || !accepted || key.isEmpty || !book.canJoin || book.linked)
+      return;
     final replace = book.hosts.isNotEmpty;
     if (replace &&
         !await confirm(
@@ -205,32 +219,41 @@ class _SyncPageState extends State<SyncPage> {
           child: ListView(
             padding: const EdgeInsets.all(16),
             children: [
-              Panel(
-                color: context.colors.primaryContainer,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Icon(
-                      Icons.enhanced_encryption_outlined,
-                      size: 32,
-                      color: context.colors.primary,
-                    ),
-                    const SizedBox(height: 12),
-                    Text(
-                      t('Encrypted sync', 'Зашифрованная синхронизация'),
-                      style: Theme.of(context).textTheme.headlineSmall,
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      t(
-                        'Server profiles are encrypted before upload. Sharing logins is optional. Host fingerprints always stay on this device.',
-                        'Профили шифруются до отправки. Данные входа передаются по желанию. Отпечатки серверов всегда остаются на устройстве.',
+              Row(
+                children: [
+                  Icon(
+                    Icons.enhanced_encryption_outlined,
+                    size: 24,
+                    color: context.colors.primary,
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      t('Encrypted sync', 'Синхронизация'),
+                      style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                        fontWeight: FontWeight.w700,
                       ),
                     ),
-                  ],
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Text(
+                t(
+                  'Profiles are encrypted on this device. Sharing logins is optional. Host fingerprints stay local.',
+                  'Профили шифруются на устройстве. Пароли и ключи передаются по желанию. Отпечатки серверов остаются здесь.',
+                ),
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: context.colors.onSurfaceVariant,
                 ),
               ),
-              const SizedBox(height: 12),
+              const SizedBox(height: 14),
+              GoogleCard(
+                account: widget.account ?? googleAccount,
+                library: book,
+                waiting: busy,
+                onRestore: join,
+              ),
               if (waiting) const LinearProgressIndicator(),
               if (book.syncError != null || blocked)
                 Panel(

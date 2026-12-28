@@ -157,6 +157,90 @@ void main() {
     });
   }
 
+  testWidgets(
+    'appearance responds to phone, desktop and system theme changes',
+    (tester) async {
+      final book = DemoBook([...hosts]);
+      await start(tester, const Size(360, 780), VeyShell(library: book));
+      Future<void> tap(Finder item) async {
+        await tester.ensureVisible(item);
+        await tester.pumpAndSettle();
+        await tester.tap(item);
+        await tester.pumpAndSettle();
+      }
+
+      await tap(find.byIcon(Icons.settings_outlined));
+      await tap(find.text('Appearance'));
+      await tap(find.text('Rose'));
+      expect(book.palette, 'rose');
+      await tester.ensureVisible(find.text('Interface'));
+      await tester.pumpAndSettle();
+      await snapshot(tester, 'appearance');
+      await tap(find.text('Compact lists'));
+      expect(book.compact, true);
+      await tap(find.byTooltip('Increase font size'));
+      expect(book.terminalFont, 15);
+      await tap(find.text('Paper'));
+      expect(book.terminalPalette, 'paper');
+      tester.view.physicalSize = const Size(1240, 780);
+      await tester.pumpAndSettle();
+      await tap(find.text('System'));
+      expect(book.appearance, 'system');
+      addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
+      tester.platformDispatcher.platformBrightnessTestValue = Brightness.light;
+      await tester.pumpAndSettle();
+      expect(
+        tester.element(find.text('System')).colors.brightness,
+        Brightness.light,
+      );
+      await snapshot(tester, 'appearance-wide');
+      tester.platformDispatcher.platformBrightnessTestValue = Brightness.dark;
+      await tester.pumpAndSettle();
+      expect(
+        tester.element(find.text('System')).colors.brightness,
+        Brightness.dark,
+      );
+      await tester.tap(find.byType(BackButton));
+      await tester.pumpAndSettle();
+      await snapshot(tester, 'compact');
+      await tap(find.byIcon(Icons.settings_outlined));
+      await tap(find.text('Appearance'));
+      await tap(find.byTooltip('Reset appearance'));
+      await tap(find.text('Reset'));
+      expect(book.compact, false);
+      expect(book.terminalFont, 14);
+      expect(book.terminalPalette, 'match');
+      expect(book.appearance, 'dark');
+      expect(book.palette, 'mint');
+    },
+  );
+
+  testWidgets('Russian settings and account menu on a narrow phone', (
+    tester,
+  ) async {
+    final book = DemoBook([]);
+    await start(tester, const Size(320, 680), VeyShell(library: book));
+    await book.theme('ocean', russian: true);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(Icons.settings_outlined));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Оформление'));
+    await tester.pumpAndSettle();
+    expect(find.text('Светлая'), findsOneWidget);
+    await tester.tap(find.text('Светлая'));
+    await tester.pumpAndSettle();
+    expect(book.appearance, 'light');
+    await snapshot(tester, 'appearance-ru');
+    await tester.tap(find.byType(BackButton));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(Icons.settings_outlined));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Аккаунт и синхронизация'));
+    await tester.pumpAndSettle();
+    expect(find.text('Войти через Google'), findsOneWidget);
+    await snapshot(tester, 'sync-ru');
+  });
+
   testWidgets('phone: create profile, group, SSH prompt and cancel', (
     tester,
   ) async {
@@ -268,6 +352,11 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('index.html'), findsOneWidget);
     await tester.tap(find.byTooltip('Parent folder'));
+    await tester.pumpAndSettle();
+    expect(find.text('compose.yaml'), findsOneWidget);
+    await tester.tap(find.text('public'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('web'));
     await tester.pumpAndSettle();
     expect(find.text('compose.yaml'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());

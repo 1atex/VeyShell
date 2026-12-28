@@ -28,6 +28,10 @@ struct VeySync: View {
     @State private var joinRequested = false
     @State private var confirmReplace = false
     @State private var status: String?
+    @State private var password = ""
+    @State private var repeated = ""
+    @State private var removing = false
+    @State private var submitting = false
 
     init(model: VeyModel) {
         self.model = model
@@ -69,6 +73,7 @@ struct VeySync: View {
                         .font(.subheadline).padding(14).frame(maxWidth: .infinity, alignment: .leading)
                         .background(accent.opacity(0.13), in: RoundedRectangle(cornerRadius: 18))
                 }
+                account
                 if model.linked {
                     linked
                 } else {
@@ -102,6 +107,7 @@ struct VeySync: View {
             Text(verbatim: model.error ?? "")
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
+            password = ""; repeated = ""
             // Close a revealed key before the app switcher takes its snapshot.
             if sheet == .show || sheet == .enter {
                 key = ""
@@ -109,6 +115,109 @@ struct VeySync: View {
             }
         }
         .onChange(of: model.linked) { _ in withSecrets = false }
+    }
+
+    private var accountError: String {
+        switch model.googleError {
+        case "expired": return tr("Session expired. Sign in again.", "Сеанс истёк. Войдите снова.")
+        case "unavailable": return tr("Google sign-in is unavailable. Use a QR code or recovery key.", "Вход через Google пока недоступен. Используйте QR-код или ключ.")
+        case "conflict": return tr("Backup changed. Sign in again.", "Копия изменилась. Войдите снова.")
+        case "wrongPassword": return tr("Check your master password.", "Проверьте мастер-пароль.")
+        default: return tr("Check your connection and try again.", "Проверьте соединение и повторите попытку.")
+        }
+    }
+
+    private var account: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if model.googlePending {
+                HStack {
+                    ProgressView()
+                    Text(tr("Finish signing in in your browser", "Завершите вход в браузере"))
+                    Spacer()
+                    Button(cancel) { model.call("googleCancel") }
+                }
+            } else if model.accountEmail.isEmpty {
+                control(tr("Sign in with Google", "Войти через Google"), "person.crop.circle") {
+                    status = nil
+                    model.call("googleStart")
+                }
+                Text(tr("Optional. Back up or restore your vault key with a master password.",
+                        "По желанию. Сохраните или восстановите ключ хранилища по мастер-паролю."))
+                    .font(.footnote).foregroundColor(muted)
+            } else {
+                HStack {
+                    Image(systemName: "person.crop.circle.fill").font(.title2).foregroundColor(accent)
+                    Text(verbatim: model.accountEmail).font(.subheadline.bold()).privacySensitive()
+                    Spacer()
+                    Button(tr("Sign out", "Выйти")) { password = ""; repeated = ""; model.call("googleLogout") }
+                }
+                Text(tr("15-minute session · Signing out keeps this device linked.", "Сеанс на 15 минут. Выход не отключает синхронизацию."))
+                    .font(.footnote).foregroundColor(muted)
+                if model.googleBackup {
+                    Label(tr("Encrypted key backup", "Зашифрованная копия ключа"), systemImage: "lock.fill")
+                        .font(.headline)
+                    if !model.linked && model.canJoin { passwordForm }
+                    Button(tr("Remove key backup", "Удалить копию ключа"), role: .destructive) { removing = true }
+                        .font(.subheadline)
+                        .confirmationDialog(tr("Remove the backup from your account?", "Удалить копию из аккаунта?"),
+                                            isPresented: $removing, titleVisibility: .visible) {
+                            Button(tr("Remove backup", "Удалить копию"), role: .destructive) {
+                                password = ""; repeated = ""; model.call("googleRemove")
+                            }
+                            Button(cancel, role: .cancel) {}
+                        } message: {
+                            Text(tr("Keep your recovery key. Your vault and linked devices will stay in place.",
+                                    "Сохраните ключ восстановления. Хранилище и подключения устройств сохранятся."))
+                        }
+                } else if model.linked {
+                    passwordForm
+                } else {
+                    Text(tr("No backup yet. Create a vault or link this device below first.",
+                            "Копии пока нет. Создайте хранилище или подключите устройство ниже.")).font(.subheadline)
+                }
+            }
+            if !model.googleError.isEmpty {
+                Text(accountError).font(.footnote).foregroundColor(warning)
+            }
+        }
+        .onChange(of: model.accountEmail) { _ in password = ""; repeated = "" }
+        .padding(18).frame(maxWidth: .infinity, alignment: .leading)
+        .background(panel, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .disabled(submitting || model.googleBusy)
+    }
+
+    private var passwordForm: some View {
+        let saving = !model.googleBackup
+        let valid = password.unicodeScalars.count >= 12 && password.utf8.count <= 1024 &&
+            (!saving || password.utf8.elementsEqual(repeated.utf8))
+        return VStack(alignment: .leading, spacing: 12) {
+            if saving {
+                Text(tr("Choose at least 12 characters. Keep this password safe. Google cannot recover it.",
+                        "Придумайте пароль от 12 символов. Сохраните его, восстановить через Google не получится."))
+                    .font(.subheadline)
+            }
+            SecureField(tr("Master password", "Мастер-пароль"), text: $password)
+                .textContentType(saving ? .newPassword : .password)
+            if saving {
+                SecureField(tr("Repeat password", "Повторите пароль"), text: $repeated).textContentType(.newPassword)
+            } else { privacyChoice }
+            control(saving ? tr("Back up key", "Сохранить копию ключа") : tr("Unlock backup", "Открыть копию"),
+                    saving ? "lock.fill" : "lock.open", primary: true) {
+                submitting = true
+                let value = password
+                password = ""; repeated = ""
+                model.call(saving ? "googleSave" : "googleRestore", ["password": value]) { result in
+                    submitting = false
+                    guard !saving, let code = result as? String, model.canJoin,
+                          model.syncPage, UIApplication.shared.applicationState == .active else { return }
+                    key = code
+                    replace = !model.hosts.isEmpty
+                    sheet = .enter
+                }
+            }.disabled(!valid).opacity(valid ? 1 : 0.45)
+        }
+        .onChange(of: model.busy) { if !$0 { submitting = false } }
+        .textFieldStyle(.roundedBorder)
     }
 
     private var privacyChoice: some View {

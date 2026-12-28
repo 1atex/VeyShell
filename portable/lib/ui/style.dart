@@ -3,7 +3,24 @@ import 'package:flutter/material.dart';
 import '../models.dart';
 import '../ssh.dart';
 
+typedef DisplayOptions = ({
+  bool compact,
+  int terminalFont,
+  String terminalPalette,
+});
+
+class DisplayScope extends InheritedWidget {
+  const DisplayScope({required this.options, required super.child, super.key});
+  final DisplayOptions options;
+  @override
+  bool updateShouldNotify(DisplayScope oldWidget) =>
+      oldWidget.options != options;
+}
+
 extension Labels on BuildContext {
+  DisplayOptions get display =>
+      dependOnInheritedWidgetOfExactType<DisplayScope>()?.options ??
+      (compact: false, terminalFont: 14, terminalPalette: 'match');
   bool get ru => Localizations.localeOf(this).languageCode == 'ru';
   String tr(String en, String russian) => ru ? russian : en;
   ColorScheme get colors => Theme.of(this).colorScheme;
@@ -137,6 +154,20 @@ ThemeData veyTheme(bool dark, [String palette = 'mint']) {
       shade(0xf39ed4, 0x993768),
       shade(0x241039, 0xffffff),
     ),
+    'graphite' => (
+      shade(0x101113, 0xf3f4f6),
+      shade(0x212327, 0xffffff),
+      shade(0xe2e6ef, 0x333a46),
+      shade(0xa5ccff, 0x184f86),
+      shade(0x15171b, 0xffffff),
+    ),
+    'rose' => (
+      shade(0x21141d, 0xfff3f6),
+      shade(0x36212d, 0xffffff),
+      shade(0xffaac7, 0x9e315f),
+      shade(0xffca98, 0x8e451e),
+      shade(0x401324, 0xffffff),
+    ),
     'amber' => (
       shade(0x1c1611, 0xfff7ee),
       shade(0x30251d, 0xffffff),
@@ -180,6 +211,14 @@ ThemeData veyTheme(bool dark, [String palette = 'mint']) {
       backgroundColor: scheme.surfaceContainerLow,
       scrolledUnderElevation: 0,
       centerTitle: false,
+    ),
+    popupMenuTheme: PopupMenuThemeData(
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+      color: scheme.surfaceContainerHigh,
+    ),
+    bottomSheetTheme: BottomSheetThemeData(
+      backgroundColor: scheme.surfaceContainer,
+      showDragHandle: true,
     ),
     navigationBarTheme: NavigationBarThemeData(
       backgroundColor: scheme.surfaceContainerLow,

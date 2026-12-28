@@ -21,6 +21,16 @@ final class VeyModel: ObservableObject {
     @Published var ru = false
     @Published var dark = true
     @Published var palette = "mint"
+    @Published var appearance = "dark"
+    @Published var compact = false
+    @Published var terminalFont = 14
+    @Published var terminalPalette = "match"
+    @Published var accountEmail = ""
+    @Published var googlePending = false
+    @Published var googleBusy = false
+    @Published var googleBackup = false
+    @Published var googleAvailable = true
+    @Published var googleError = ""
     @Published var canJoin = false
     @Published var linked = false
     @Published var revision = 0
@@ -71,6 +81,16 @@ final class VeyModel: ObservableObject {
         ru = data["ru"] as? Bool == true
         dark = data["dark"] as? Bool == true
         palette = data["palette"] as? String ?? "mint"
+        appearance = data["appearance"] as? String ?? "dark"
+        compact = data["compact"] as? Bool ?? false
+        terminalFont = data["terminalFont"] as? Int ?? 14
+        terminalPalette = data["terminalPalette"] as? String ?? "match"
+        accountEmail = data["accountEmail"] as? String ?? ""
+        googlePending = data["googlePending"] as? Bool ?? false
+        googleBusy = data["googleBusy"] as? Bool ?? false
+        googleBackup = data["googleBackup"] as? Bool ?? false
+        googleAvailable = data["googleAvailable"] as? Bool ?? true
+        googleError = data["googleError"] as? String ?? ""
         autoSync = data["autoSync"] as? Bool == true
         syncSecrets = data["syncSecrets"] as? Bool == true
         remoteSecrets = data["remoteSecrets"] as? Bool == true

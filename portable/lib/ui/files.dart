@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../ssh.dart';
 import '../picker.dart';
@@ -152,6 +153,100 @@ class _FilesPaneState extends State<FilesPane> {
     if (mounted) context.notify(context.tr('Saved', 'Файл сохранён'));
   }
 
+  Widget breadcrumbs(String path) {
+    final parts = path.split('/');
+    return Material(
+      color: context.colors.surface,
+      borderRadius: BorderRadius.circular(14),
+      child: Row(
+        children: [
+          Expanded(
+            child: LayoutBuilder(
+              builder: (_, box) => SingleChildScrollView(
+                key: ValueKey(path),
+                scrollDirection: Axis.horizontal,
+                reverse: true,
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(minWidth: box.maxWidth),
+                  child: Row(
+                    children: [
+                      for (final (index, segment) in parts.indexed)
+                        if (index == 0 || segment.isNotEmpty) ...[
+                          if (index > 0)
+                            Icon(
+                              Icons.chevron_right_rounded,
+                              size: 16,
+                              color: context.colors.onSurfaceVariant,
+                            ),
+                          if (index == parts.length - 1 || path == '/')
+                            Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                              ),
+                              child: Text(
+                                index == 0 ? '/' : segment,
+                                style: const TextStyle(fontFamily: 'monospace'),
+                              ),
+                            )
+                          else
+                            TextButton(
+                              onPressed: busy
+                                  ? null
+                                  : () => run(
+                                      () => open(
+                                        index == 0
+                                            ? '/'
+                                            : parts.take(index + 1).join('/'),
+                                      ),
+                                    ),
+                              style: TextButton.styleFrom(
+                                minimumSize: const Size(42, 44),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                ),
+                              ),
+                              child: Text(
+                                index == 0 ? '/' : segment,
+                                style: const TextStyle(fontFamily: 'monospace'),
+                              ),
+                            ),
+                        ],
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+          IconButton(
+            tooltip: context.tr('Copy path', 'Копировать путь'),
+            onPressed: () async {
+              try {
+                await Clipboard.setData(ClipboardData(text: path));
+                if (mounted)
+                  context.notify(context.tr('Path copied', 'Путь скопирован'));
+              } catch (e) {
+                if (mounted) context.notify(context.error(e));
+              }
+            },
+            icon: const Icon(Icons.copy_rounded, size: 18),
+          ),
+        ],
+      ),
+    );
+  }
+
+  String fileSize(int size) {
+    if (size < 1024) return '$size B';
+    var n = size.toDouble();
+    var power = 0;
+    while (n >= 1024 && power < 4) {
+      n /= 1024;
+      power++;
+    }
+    final units = ['B', 'KiB', 'MiB', 'GiB', 'TiB'];
+    return '${n.toStringAsFixed(1)} ${units[power]}';
+  }
+
   @override
   Widget build(BuildContext context) {
     final t = context.tr;
@@ -210,26 +305,7 @@ class _FilesPaneState extends State<FilesPane> {
                       ],
                     ),
                   ),
-                  if (dir != null)
-                    Container(
-                      width: double.infinity,
-                      decoration: BoxDecoration(
-                        color: context.colors.surface,
-                        borderRadius: BorderRadius.circular(16),
-                      ),
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 14,
-                        vertical: 8,
-                      ),
-                      child: SingleChildScrollView(
-                        scrollDirection: Axis.horizontal,
-                        reverse: true,
-                        child: SelectableText(
-                          dir,
-                          style: const TextStyle(fontFamily: 'monospace'),
-                        ),
-                      ),
-                    ),
+                  if (dir != null) breadcrumbs(dir),
                   if (busy) const LinearProgressIndicator(),
                   if (transfer != null)
                     Text(
@@ -242,20 +318,55 @@ class _FilesPaneState extends State<FilesPane> {
                       liveRegion: true,
                       child: Text(
                         context.error(failure!),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
                         style: TextStyle(color: context.colors.error),
                       ),
                     ),
                   Expanded(
                     child: entries.isEmpty && !busy && failure == null
-                        ? Center(child: Text(t('Empty folder', 'Пустая папка')))
+                        ? Center(
+                            child: SingleChildScrollView(
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    Icons.folder_open_rounded,
+                                    size: 36,
+                                    color: context.colors.onSurfaceVariant,
+                                  ),
+                                  const SizedBox(height: 8),
+                                  Text(t('Empty folder', 'Пустая папка')),
+                                  TextButton.icon(
+                                    onPressed: dir == null
+                                        ? null
+                                        : () => run(upload),
+                                    icon: const Icon(Icons.upload),
+                                    label: Text(
+                                      t('Upload file', 'Отправить файл'),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          )
                         : ListView.builder(
+                            key: ValueKey(dir),
                             itemCount: entries.length,
                             itemBuilder: (context, index) {
                               final e = entries[index];
                               final folder = e.isDirectory;
                               final n = e.size;
                               return ListTile(
-                                dense: true,
+                                dense: context.display.compact,
+                                visualDensity: context.display.compact
+                                    ? VisualDensity.compact
+                                    : VisualDensity.standard,
+                                minLeadingWidth: 20,
+                                horizontalTitleGap: 10,
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(14),
+                                ),
                                 contentPadding: const EdgeInsets.only(left: 8),
                                 leading: Icon(
                                   folder
@@ -270,15 +381,21 @@ class _FilesPaneState extends State<FilesPane> {
                                 ),
                                 title: Text(
                                   e.name,
-                                  maxLines: 2,
+                                  maxLines: context.display.compact ? 1 : 2,
                                   overflow: TextOverflow.ellipsis,
                                 ),
                                 subtitle: folder || n == null
                                     ? null
                                     : Text(
-                                        n < 1024
-                                            ? '$n B'
-                                            : '${(n / 1024).toStringAsFixed(1)} KiB',
+                                        fileSize(n),
+                                        style: Theme.of(context)
+                                            .textTheme
+                                            .bodySmall
+                                            ?.copyWith(
+                                              color: context
+                                                  .colors
+                                                  .onSurfaceVariant,
+                                            ),
                                       ),
                                 onTap: busy || !folder
                                     ? null

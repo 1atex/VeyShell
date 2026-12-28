@@ -86,17 +86,31 @@ class _ServersState extends State<Servers> {
     }
   }
 
-  Widget badge(Host h) => CircleAvatar(
-    backgroundColor: widget.connected.contains(h.id)
-        ? const Color(0xffb6c9aa)
-        : context.colors.primary,
-    foregroundColor: widget.connected.contains(h.id)
-        ? const Color(0xff23331f)
-        : context.colors.onPrimary,
-    child: Icon(
-      widget.connected.contains(h.id) ? Icons.terminal : Icons.dns_outlined,
-    ),
-  );
+  Widget badge(Host h) {
+    final active = widget.connected.contains(h.id);
+    final colors = context.colors;
+    return Badge(
+      isLabelVisible: active,
+      backgroundColor: colors.primary,
+      smallSize: 10,
+      child: Container(
+        width: context.display.compact ? 34 : 42,
+        height: context.display.compact ? 34 : 42,
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(
+            context.display.compact ? 10 : 14,
+          ),
+          color: active ? colors.primaryContainer : colors.surfaceContainerHigh,
+        ),
+        child: Icon(
+          active ? Icons.terminal_rounded : Icons.dns_outlined,
+          semanticLabel: active ? context.tr('Connected', 'Подключён') : null,
+          color: active ? colors.primary : colors.onSurfaceVariant,
+          size: 21,
+        ),
+      ),
+    );
+  }
 
   Widget details(Host h, {bool sheet = false}) {
     final t = context.tr;
@@ -107,7 +121,7 @@ class _ServersState extends State<Servers> {
     }
 
     return Panel(
-      color: context.colors.primaryContainer,
+      color: context.colors.surfaceContainer,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -136,8 +150,19 @@ class _ServersState extends State<Servers> {
             ],
           ),
           const SizedBox(height: 12),
-          Text(h.name, style: Theme.of(context).textTheme.titleLarge),
-          SelectableText(address(h)),
+          Text(
+            h.name,
+            style: Theme.of(
+              context,
+            ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700),
+          ),
+          const SizedBox(height: 4),
+          SelectableText(
+            address(h),
+            style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+              color: context.colors.onSurfaceVariant,
+            ),
+          ),
           const SizedBox(height: 14),
           Wrap(
             spacing: 8,
@@ -156,13 +181,30 @@ class _ServersState extends State<Servers> {
             ],
           ),
           const SizedBox(height: 14),
-          Text(
-            h.fingerprint == null
-                ? t(
-                    'Fingerprint requested on first connection',
-                    'Отпечаток при первом входе',
-                  )
-                : t('Trusted host key', 'Доверенный ключ сервера'),
+          Divider(color: context.colors.outlineVariant),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Icon(
+                h.fingerprint == null
+                    ? Icons.shield_outlined
+                    : Icons.verified_user_outlined,
+                size: 19,
+                color: context.colors.secondary,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  h.fingerprint == null
+                      ? t(
+                          'Fingerprint requested on first connection',
+                          'Отпечаток при первом входе',
+                        )
+                      : t('Trusted host key', 'Доверенный ключ сервера'),
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ),
+            ],
           ),
           if (h.fingerprint != null)
             SelectableText(
@@ -180,6 +222,7 @@ class _ServersState extends State<Servers> {
       final t = c.tr;
       final wide = box.maxWidth >= 820;
       final hosts = widget.book.hosts;
+      final compact = c.display.compact;
       final query = search.text.trim().toLowerCase();
       final groups = <String, List<Host>>{};
       for (final h in hosts) {
@@ -207,19 +250,62 @@ class _ServersState extends State<Servers> {
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    CircleAvatar(
-                      radius: 38,
-                      backgroundColor: c.colors.primaryContainer,
-                      child: Icon(
-                        Icons.dns_outlined,
-                        size: 38,
-                        color: c.colors.onPrimaryContainer,
+                    ExcludeSemantics(
+                      child: SizedBox(
+                        width: 160,
+                        height: 96,
+                        child: Stack(
+                          alignment: Alignment.center,
+                          children: [
+                            Transform.rotate(
+                              angle: -.14,
+                              child: Container(
+                                width: 108,
+                                height: 75,
+                                decoration: BoxDecoration(
+                                  color: c.colors.secondaryContainer,
+                                  borderRadius: BorderRadius.circular(20),
+                                ),
+                              ),
+                            ),
+                            Container(
+                              width: 104,
+                              height: 68,
+                              padding: const EdgeInsets.all(14),
+                              decoration: BoxDecoration(
+                                color: c.colors.primaryContainer,
+                                borderRadius: BorderRadius.circular(18),
+                              ),
+                              child: Icon(
+                                Icons.terminal_rounded,
+                                size: 40,
+                                color: c.colors.primary,
+                              ),
+                            ),
+                            Positioned(
+                              right: 8,
+                              bottom: 3,
+                              child: CircleAvatar(
+                                radius: 19,
+                                backgroundColor: c.colors.primary,
+                                child: Icon(
+                                  Icons.dns_rounded,
+                                  size: 21,
+                                  color: c.colors.onPrimary,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                     const SizedBox(height: 18),
                     Text(
                       t('Your first server', 'Первый сервер'),
-                      style: Theme.of(c).textTheme.headlineSmall,
+                      style: Theme.of(c).textTheme.headlineSmall?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                      textAlign: TextAlign.center,
                     ),
                     const SizedBox(height: 10),
                     Text(
@@ -230,7 +316,8 @@ class _ServersState extends State<Servers> {
                       textAlign: TextAlign.center,
                     ),
                     const SizedBox(height: 18),
-                    add,
+                    SizedBox(width: double.infinity, height: 48, child: add),
+                    const SizedBox(height: 6),
                     TextButton.icon(
                       onPressed: widget.sync,
                       icon: const Icon(Icons.cloud_sync_outlined),
@@ -256,7 +343,7 @@ class _ServersState extends State<Servers> {
               children: [
                 Expanded(
                   child: Text(
-                    '${t("Servers", "Серверы")}  ${hosts.length}',
+                    '${t("Servers", "Серверы")}  ${query.isEmpty && !live ? hosts.length : '${shown.length}/${hosts.length}'}',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: Theme.of(c).textTheme.headlineSmall?.copyWith(
@@ -309,8 +396,10 @@ class _ServersState extends State<Servers> {
                             const SizedBox(width: 8),
                             IconButton.filledTonal(
                               isSelected: live,
-                              icon: const Icon(Icons.power_settings_new),
-                              selectedIcon: const Icon(Icons.check),
+                              icon: const Icon(Icons.filter_list_rounded),
+                              selectedIcon: const Icon(
+                                Icons.filter_list_off_rounded,
+                              ),
                               tooltip: t(
                                 'Connected only',
                                 'Только подключённые',
@@ -323,8 +412,43 @@ class _ServersState extends State<Servers> {
                         Expanded(
                           child: groups.isEmpty
                               ? Center(
-                                  child: Text(
-                                    t('No matches', 'Ничего не найдено'),
+                                  child: SingleChildScrollView(
+                                    child: Column(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Icon(
+                                          live
+                                              ? Icons.cloud_off_outlined
+                                              : Icons.search_off,
+                                          size: 34,
+                                          color: c.colors.onSurfaceVariant,
+                                        ),
+                                        const SizedBox(height: 10),
+                                        Text(
+                                          live && widget.connected.isEmpty
+                                              ? t(
+                                                  'No active sessions',
+                                                  'Нет активных подключений',
+                                                )
+                                              : t(
+                                                  'No matches',
+                                                  'Ничего не найдено',
+                                                ),
+                                        ),
+                                        TextButton(
+                                          onPressed: () => setState(() {
+                                            live = false;
+                                            search.clear();
+                                          }),
+                                          child: Text(
+                                            t(
+                                              'Show all servers',
+                                              'Показать все серверы',
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
                                   ),
                                 )
                               : ListView(
@@ -345,6 +469,15 @@ class _ServersState extends State<Servers> {
                                           group.key.isEmpty
                                               ? t('Ungrouped', 'Без группы')
                                               : group.key,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: Theme.of(c)
+                                              .textTheme
+                                              .labelLarge
+                                              ?.copyWith(
+                                                color:
+                                                    c.colors.onSurfaceVariant,
+                                              ),
                                         ),
                                         trailing: Text(
                                           group.value.length.toString(),
@@ -382,7 +515,34 @@ class _ServersState extends State<Servers> {
                                               child: Material(
                                                 type: MaterialType.transparency,
                                                 child: ListTile(
+                                                  dense: compact,
+                                                  visualDensity: compact
+                                                      ? VisualDensity.compact
+                                                      : VisualDensity.standard,
+                                                  contentPadding:
+                                                      EdgeInsets.only(
+                                                        left: compact ? 8 : 14,
+                                                        right: 6,
+                                                      ),
+                                                  horizontalTitleGap: 12,
                                                   leading: badge(h),
+                                                  titleTextStyle: Theme.of(c)
+                                                      .textTheme
+                                                      .titleSmall
+                                                      ?.copyWith(
+                                                        color:
+                                                            c.colors.onSurface,
+                                                        fontWeight:
+                                                            FontWeight.w700,
+                                                      ),
+                                                  subtitleTextStyle: Theme.of(c)
+                                                      .textTheme
+                                                      .bodySmall
+                                                      ?.copyWith(
+                                                        color: c
+                                                            .colors
+                                                            .onSurfaceVariant,
+                                                      ),
                                                   title: Text(
                                                     h.name,
                                                     maxLines: 1,
@@ -396,8 +556,15 @@ class _ServersState extends State<Servers> {
                                                         TextOverflow.ellipsis,
                                                   ),
                                                   trailing: IconButton(
-                                                    icon: const Icon(
-                                                      Icons.terminal,
+                                                    icon: Icon(
+                                                      widget.connected.contains(
+                                                            h.id,
+                                                          )
+                                                          ? Icons
+                                                                .arrow_forward_rounded
+                                                          : Icons
+                                                                .terminal_rounded,
+                                                      color: c.colors.primary,
                                                     ),
                                                     tooltip: t(
                                                       'Connect over SSH',

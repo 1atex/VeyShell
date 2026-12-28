@@ -17,6 +17,16 @@ extension _AppleHome on _HomeState {
       'canJoin': book.canJoin,
       'linked': book.linked,
       'palette': book.palette,
+      'appearance': book.appearance,
+      'compact': book.compact,
+      'terminalFont': book.terminalFont,
+      'terminalPalette': book.terminalPalette,
+      'accountEmail': googleAccount.email,
+      'googleAvailable': googleAccount.error != 'unavailable',
+      'googlePending': googleAccount.pending,
+      'googleBusy': googleAccount.busy,
+      'googleBackup': googleAccount.hasBackup,
+      'googleError': googleAccount.error,
       'syncConflict': book.syncConflict,
       'syncSecrets': book.syncSecrets,
       'remoteSecrets': book.remoteSecrets,
@@ -68,8 +78,35 @@ extension _AppleHome on _HomeState {
           );
           break;
         case 'theme':
-          await book.theme(a['palette'] as String);
+          await book.theme(
+            a['palette'] as String? ?? book.palette,
+            appearance: a['appearance'] as String?,
+            compact: a['compact'] as bool?,
+            terminalFont: a['terminalFont'] as int?,
+            terminalPalette: a['terminalPalette'] as String?,
+            russian: a['ru'] as bool?,
+          );
           break;
+        case 'googleStart':
+          unawaited(googleAccount.start());
+          break;
+        case 'googleCancel':
+          googleAccount.cancel();
+          break;
+        case 'googleLogout':
+          await googleAccount.logout();
+          break;
+        case 'googleSave':
+          await googleAccount.save(
+            a['password'] as String,
+            await book.recoveryKey(),
+          );
+          break;
+        case 'googleRemove':
+          await googleAccount.remove();
+          break;
+        case 'googleRestore':
+          return await googleAccount.restore(a['password'] as String);
         case 'setAuto':
           await book.setAuto(a['enabled'] == true);
           break;

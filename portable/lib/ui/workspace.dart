@@ -10,35 +10,57 @@ import 'editor.dart';
 import 'files.dart';
 import 'style.dart';
 
-TerminalTheme terminalPalette(ColorScheme colors) => TerminalTheme(
-  cursor: colors.brightness == Brightness.dark
-      ? colors.primary
-      : const Color(0xffadc5dc),
-  selection: colors.secondary.withAlpha(94),
-  background: colors.brightness == Brightness.dark
-      ? Color.lerp(colors.surface, Colors.black, .16)!
-      : const Color(0xff101621),
-  foreground: Color(0xffd9dfe6),
-  black: Color(0xff171b20),
-  red: Color(0xffefa8a5),
-  green: Color(0xffb6c9aa),
-  yellow: Color(0xffdcc89f),
-  blue: Color(0xff9bc7ec),
-  magenta: Color(0xffc7b2e8),
-  cyan: Color(0xff9ecacb),
-  white: Color(0xffd9dfe6),
-  brightBlack: Color(0xff909da7),
-  brightRed: Color(0xffffb3ac),
-  brightGreen: Color(0xffc4efc6),
-  brightYellow: Color(0xffffdfb0),
-  brightBlue: Color(0xffb2ddff),
-  brightMagenta: Color(0xffe6cbff),
-  brightCyan: Color(0xffa5f2e7),
-  brightWhite: Color(0xffffffff),
-  searchHitBackground: Color(0xff324559),
-  searchHitBackgroundCurrent: Color(0xff704a2a),
-  searchHitForeground: Color(0xffffffff),
-);
+TerminalTheme terminalPalette(ColorScheme colors, [String name = 'match']) {
+  final (bg, fg, accent, blue) = switch (name) {
+    'carbon' => (
+      const Color(0xff101216),
+      const Color(0xffe0e5ef),
+      const Color(0xff6de2be),
+      const Color(0xff91baff),
+    ),
+    'solar' => (
+      const Color(0xff002b36),
+      const Color(0xffb1c7c9),
+      const Color(0xff4bd6bb),
+      const Color(0xff82cbfc),
+    ),
+    'paper' => (
+      const Color(0xfff7f4ec),
+      const Color(0xff272c37),
+      const Color(0xff08635d),
+      const Color(0xff1d5698),
+    ),
+    _ => (colors.surface, colors.onSurface, colors.primary, colors.secondary),
+  };
+  final light = ThemeData.estimateBrightnessForColor(bg) == Brightness.light;
+  Color shade(int dark, int white) =>
+      Color(0xff000000 | (light ? white : dark));
+  return TerminalTheme(
+    cursor: accent,
+    selection: blue.withAlpha(76),
+    background: bg,
+    foreground: fg,
+    black: const Color(0xff171b20),
+    red: shade(0xff9689, 0xa13430),
+    green: shade(0x9fe5b0, 0x23662d),
+    yellow: shade(0xffcf78, 0x89510a),
+    blue: blue,
+    magenta: shade(0xe4acf5, 0x76308c),
+    cyan: shade(0x8dded9, 0x036873),
+    white: shade(0xd9dfe6, 0x454954),
+    brightBlack: shade(0x909da7, 0x636a75),
+    brightRed: shade(0xffb3ac, 0xb21611),
+    brightGreen: shade(0xc4efc6, 0x19720b),
+    brightYellow: shade(0xffdfb0, 0x975e0a),
+    brightBlue: shade(0xb2ddff, 0x164bbe),
+    brightMagenta: shade(0xe6cbff, 0x8029a5),
+    brightCyan: shade(0xa5f2e7, 0x00636a),
+    brightWhite: shade(0xffffff, 0x2a2b33),
+    searchHitBackground: const Color(0xff324559),
+    searchHitBackgroundCurrent: const Color(0xff704a2a),
+    searchHitForeground: const Color(0xffffffff),
+  );
+}
 
 class Workspace extends StatefulWidget {
   const Workspace({
@@ -149,8 +171,17 @@ class _WorkspaceState extends State<Workspace> {
               padding: const EdgeInsets.symmetric(horizontal: 2),
               child: TextButton(
                 style: TextButton.styleFrom(
-                  minimumSize: const Size(44, 40),
-                  backgroundColor: context.colors.surfaceContainerHigh,
+                  minimumSize: const Size(46, 42),
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(11),
+                  ),
+                  backgroundColor: entry.key == 'Esc' || entry.key == 'Tab'
+                      ? context.colors.primaryContainer
+                      : context.colors.surfaceContainerHigh,
+                  foregroundColor: entry.key == 'Esc' || entry.key == 'Tab'
+                      ? context.colors.primary
+                      : context.colors.onSurface,
                 ),
                 onPressed: () => widget.session.send(entry.value),
                 child: Text(entry.key),
@@ -171,17 +202,22 @@ class _WorkspaceState extends State<Workspace> {
       final short = box.maxHeight < 218;
       final t = c.tr;
       final showKeys = visible && (mobile || !wide) && box.maxHeight > 110;
-      final terminal = ClipRRect(
-        borderRadius: BorderRadius.circular(18),
+      final terminal = Container(
+        clipBehavior: Clip.antiAlias,
+        foregroundDecoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(color: c.colors.outlineVariant),
+        ),
+        decoration: BoxDecoration(borderRadius: BorderRadius.circular(18)),
         child: TerminalView(
           widget.session.terminal,
           key: view,
           controller: controller,
           onKeyEvent: intercept,
-          theme: terminalPalette(c.colors),
+          theme: terminalPalette(c.colors, c.display.terminalPalette),
           padding: const EdgeInsets.all(8),
           autofocus: !mobile,
-          textStyle: TerminalStyle(fontSize: wide ? 15 : 13),
+          textStyle: TerminalStyle(fontSize: c.display.terminalFont.toDouble()),
         ),
       );
       return Padding(
@@ -198,7 +234,7 @@ class _WorkspaceState extends State<Workspace> {
                         radius: 20,
                         backgroundColor: c.colors.primaryContainer,
                         child: Icon(
-                          Icons.terminal,
+                          Icons.terminal_rounded,
                           size: 20,
                           color: c.colors.primary,
                         ),
@@ -214,13 +250,17 @@ class _WorkspaceState extends State<Workspace> {
                             widget.host.name,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: Theme.of(c).textTheme.titleMedium,
+                            style: Theme.of(c).textTheme.titleMedium?.copyWith(
+                              fontWeight: FontWeight.w700,
+                            ),
                           ),
                           Text(
                             address(widget.host),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: Theme.of(c).textTheme.bodySmall,
+                            style: Theme.of(c).textTheme.bodySmall?.copyWith(
+                              color: c.colors.onSurfaceVariant,
+                            ),
                           ),
                         ],
                       ),

@@ -129,6 +129,11 @@ jobs:
           sleep 35
           kill -0 "${launch##* }"
           xcrun simctl io "$phone" screenshot "$RUNNER_TEMP/phone-sync.png"
+          xcrun simctl terminate "$phone" "$bundle_id"
+          launch=$(SIMCTL_CHILD_VEYSHELL_PREVIEW_SCREEN=appearance-ru xcrun simctl launch "$phone" "$bundle_id")
+          sleep 35
+          kill -0 "${launch##* }"
+          xcrun simctl io "$phone" screenshot "$RUNNER_TEMP/phone-appearance.png"
           source "$RUNNER_TEMP/runner-venv/bin/activate"
           python3 - <<'PY'
           import os
@@ -147,6 +152,7 @@ jobs:
           path: |
             ${{ runner.temp }}/phone.png
             ${{ runner.temp }}/phone-sync.png
+            ${{ runner.temp }}/phone-appearance.png
           retention-days: 14
   windows-bridge:
     name: Windows profile bridge

@@ -7,10 +7,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 
+import 'google.dart';
 import 'library.dart';
 import 'models.dart';
 import 'picker.dart';
 import 'ssh.dart';
+import 'ui/appearance.dart';
 import 'ui/editor.dart';
 import 'ui/servers.dart';
 import 'ui/style.dart';
@@ -39,7 +41,12 @@ class VeyShell extends StatefulWidget {
 
 class _VeyShellState extends State<VeyShell> with WidgetsBindingObserver {
   Locale? _locale;
-  bool _dark = true;
+  ThemeMode _mode = ThemeMode.dark;
+  DisplayOptions _options = (
+    compact: false,
+    terminalFont: 14,
+    terminalPalette: 'match',
+  );
   bool _hidden = false;
   String _palette = 'mint';
 
@@ -47,10 +54,20 @@ class _VeyShellState extends State<VeyShell> with WidgetsBindingObserver {
     final book = widget.library;
     final lang = book.russian;
     final locale = lang == null ? null : Locale(lang ? 'ru' : 'en');
-    if (_palette != book.palette || _dark != book.dark || _locale != locale) {
+    final mode = ThemeMode.values.byName(book.appearance);
+    final options = (
+      compact: book.compact,
+      terminalFont: book.terminalFont,
+      terminalPalette: book.terminalPalette,
+    );
+    if (_palette != book.palette ||
+        _mode != mode ||
+        _options != options ||
+        _locale != locale) {
       setState(() {
         _palette = book.palette;
-        _dark = book.dark;
+        _mode = mode;
+        _options = options;
         _locale = locale;
       });
     }
@@ -60,6 +77,7 @@ class _VeyShellState extends State<VeyShell> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _updateColors();
     widget.library.addListener(_updateColors);
     widget.library.watch(true);
   }
@@ -90,11 +108,13 @@ class _VeyShellState extends State<VeyShell> with WidgetsBindingObserver {
     localizationsDelegates: GlobalMaterialLocalizations.delegates,
     supportedLocales: const [Locale('en'), Locale('ru')],
     locale: _locale,
-    theme: veyTheme(_dark, _palette),
+    theme: veyTheme(false, _palette),
+    darkTheme: veyTheme(true, _palette),
+    themeMode: _mode,
     builder: (context, child) => Stack(
       fit: StackFit.expand,
       children: [
-        child!,
+        DisplayScope(options: _options, child: child!),
         if (_hidden) ColoredBox(color: context.colors.surface),
       ],
     ),
@@ -126,6 +146,7 @@ class _HomeState extends State<_Home> {
   void initState() {
     super.initState();
     book.addListener(_changed);
+    if (Platform.isIOS) googleAccount.addListener(_changed);
     if (Platform.isIOS) _channel.setMethodCallHandler(_handleHome);
     _load();
   }
@@ -161,6 +182,7 @@ class _HomeState extends State<_Home> {
   @override
   void dispose() {
     book.removeListener(_changed);
+    if (Platform.isIOS) googleAccount.removeListener(_changed);
     if (Platform.isIOS) _channel.setMethodCallHandler(null);
     connecting?.close();
     for (final pair in sessions.values) {
@@ -434,55 +456,56 @@ class _HomeState extends State<_Home> {
                     ),
                   PopupMenuButton<String>(
                     icon: const Icon(Icons.settings_outlined),
-                    tooltip: t('Appearance and language', 'Оформление и язык'),
+                    tooltip: t('Settings', 'Настройки'),
                     itemBuilder: (_) => [
-                      PopupMenuItem(
-                        value: 'language',
-                        child: Text(context.ru ? 'English' : 'Русский'),
-                      ),
-                      PopupMenuItem(
-                        value: 'theme',
-                        child: Text(
-                          context.colors.brightness == Brightness.dark
-                              ? t('Light theme', 'Светлая тема')
-                              : t('Dark theme', 'Тёмная тема'),
+                      for (final (id, icon, label) in [
+                        (
+                          'appearance',
+                          Icons.palette_outlined,
+                          t('Appearance', 'Оформление'),
                         ),
-                      ),
-                      const PopupMenuDivider(),
-                      for (final (id, label) in [
-                        ('mint', t('Mint', 'Мята')),
-                        ('ocean', t('Ocean', 'Океан')),
-                        ('violet', t('Violet', 'Фиалка')),
-                        ('amber', t('Amber', 'Янтарь')),
+                        (
+                          'language',
+                          Icons.language,
+                          context.ru ? 'English' : 'Русский',
+                        ),
+                        (
+                          'sync',
+                          Icons.manage_accounts_outlined,
+                          t('Account and sync', 'Аккаунт и синхронизация'),
+                        ),
                       ])
                         PopupMenuItem(
                           value: id,
                           child: Row(
                             children: [
                               Icon(
-                                Icons.circle,
-                                size: 18,
-                                color: veyTheme(
-                                  context.colors.brightness == Brightness.dark,
-                                  id,
-                                ).colorScheme.primary,
+                                icon,
+                                size: 21,
+                                color: context.colors.primary,
                               ),
                               const SizedBox(width: 12),
-                              Expanded(child: Text(label)),
-                              if (book.palette == id)
-                                const Icon(Icons.check, size: 18),
+                              Flexible(child: Text(label)),
                             ],
                           ),
                         ),
                     ],
                     onSelected: (s) async {
                       try {
-                        if (s == 'theme') {
-                          await book.theme(book.palette, dark: !book.dark);
-                        } else if (s == 'language') {
-                          await book.theme(book.palette, russian: !context.ru);
-                        } else {
-                          await book.theme(s);
+                        switch (s) {
+                          case 'sync':
+                            navigate(2);
+                          case 'appearance':
+                            await Navigator.of(context).push(
+                              MaterialPageRoute<void>(
+                                builder: (_) => AppearancePage(book),
+                              ),
+                            );
+                          case 'language':
+                            await book.theme(
+                              book.palette,
+                              russian: !context.ru,
+                            );
                         }
                       } catch (e) {
                         if (context.mounted) context.notify(context.error(e));

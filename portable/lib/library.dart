@@ -123,11 +123,27 @@ class HostLibrary extends ChangeNotifier {
   int get revision => _revision;
   String _palette = 'mint';
   String get palette => _palette;
-  bool _dark = true;
-  bool get dark => _dark;
+  String _appearance = 'dark';
+  String get appearance => _appearance;
+  bool get dark => appearance == 'dark';
+  bool _compact = false;
+  bool get compact => _compact;
+  int _terminalFont = 14;
+  int get terminalFont => _terminalFont;
+  String _terminalPalette = 'match';
+  String get terminalPalette => _terminalPalette;
+  static const appearances = ['system', 'light', 'dark'];
+  static const terminalPalettes = ['match', 'carbon', 'solar', 'paper'];
   bool? _russian;
   bool? get russian => _russian;
-  static const palettes = ['mint', 'ocean', 'violet', 'amber'];
+  static const palettes = [
+    'mint',
+    'ocean',
+    'violet',
+    'amber',
+    'rose',
+    'graphite',
+  ];
   bool _autoSync = false, _syncSecrets = false, _remoteSecrets = false;
   bool _autoBusy = false, _foreground = false, _secretReview = false;
   int _generation = 0;
@@ -213,7 +229,17 @@ class HostLibrary extends ChangeNotifier {
     _lastRevision = data?['lastRevision'] ?? 0;
     _revision = data?['revision'] ?? 0;
     _dirty = data?['dirty'] ?? false;
-    _dark = data?['dark'] != false;
+    _appearance = appearances.contains(data?['appearance'])
+        ? data!['appearance']
+        : data?['dark'] == false
+        ? 'light'
+        : 'dark';
+    _compact = data?['compact'] == true;
+    final size = data?['terminalFont'];
+    _terminalFont = size is int && size >= 11 && size <= 22 ? size : 14;
+    _terminalPalette = terminalPalettes.contains(data?['terminalPalette'])
+        ? data!['terminalPalette']
+        : 'match';
     _russian = data?['russian'] as bool?;
     _palette = palettes.contains(data?['palette']) ? data!['palette'] : 'mint';
     _autoSync = linked && data?['autoSync'] == true;
@@ -235,7 +261,10 @@ class HostLibrary extends ChangeNotifier {
     bool changed, {
     String? detach,
     String? color,
-    bool? dark,
+    String? appearance,
+    bool? compact,
+    int? terminalFont,
+    String? terminalPalette,
     bool? russian,
     bool? automatic,
     bool? share,
@@ -253,7 +282,10 @@ class HostLibrary extends ChangeNotifier {
     validateHosts(entries.values.map((e) => e.host).toList());
     final settings = (
       palette: color ?? palette,
-      dark: dark ?? _dark,
+      appearance: appearance ?? _appearance,
+      compact: compact ?? _compact,
+      terminalFont: terminalFont ?? _terminalFont,
+      terminalPalette: terminalPalette ?? _terminalPalette,
       russian: russian ?? _russian,
       auto: code != null && (automatic ?? autoSync),
       secrets: code != null && (share ?? syncSecrets),
@@ -263,7 +295,11 @@ class HostLibrary extends ChangeNotifier {
     await _local.write({
       'schema': 1,
       'palette': settings.palette,
-      'dark': settings.dark,
+      'dark': settings.appearance == 'dark',
+      'appearance': settings.appearance,
+      'compact': settings.compact,
+      'terminalFont': settings.terminalFont,
+      'terminalPalette': settings.terminalPalette,
       'russian': settings.russian,
       'autoSync': settings.auto,
       'syncSecrets': settings.secrets,
@@ -288,7 +324,10 @@ class HostLibrary extends ChangeNotifier {
     _entries = entries;
     _generation++;
     _palette = settings.palette;
-    _dark = settings.dark;
+    _appearance = settings.appearance;
+    _compact = settings.compact;
+    _terminalFont = settings.terminalFont;
+    _terminalPalette = settings.terminalPalette;
     _russian = settings.russian;
     _autoSync = settings.auto;
     _syncSecrets = settings.secrets;
@@ -364,19 +403,41 @@ class HostLibrary extends ChangeNotifier {
 
   String get _linkedCode => _code ?? (throw const LibraryError('missing'));
   Future<String> recoveryKey() async => _linkedCode;
-  Future<void> theme(String value, {bool? dark, bool? russian}) =>
-      _run(() async {
-        if (!palettes.contains(value)) throw const LibraryError('invalid');
-        await _commit(
-          _entries,
-          _code,
-          revision,
-          dirty,
-          color: value,
-          dark: dark,
-          russian: russian,
-        );
-      });
+  Future<void> theme(
+    String value, {
+    bool? dark,
+    bool? russian,
+    String? appearance,
+    bool? compact,
+    int? terminalFont,
+    String? terminalPalette,
+  }) => _run(() async {
+    if (!palettes.contains(value) ||
+        appearance != null && !appearances.contains(appearance) ||
+        terminalFont != null && (terminalFont < 11 || terminalFont > 22) ||
+        terminalPalette != null &&
+            !terminalPalettes.contains(terminalPalette)) {
+      throw const LibraryError('invalid');
+    }
+    await _commit(
+      _entries,
+      _code,
+      revision,
+      dirty,
+      color: value,
+      appearance:
+          appearance ??
+          (dark == null
+              ? null
+              : dark
+              ? 'dark'
+              : 'light'),
+      compact: compact,
+      terminalFont: terminalFont,
+      terminalPalette: terminalPalette,
+      russian: russian,
+    );
+  });
 
   Future<void> setAuto(bool enabled) => _run(() async {
     if (!linked) throw const LibraryError('missing');
