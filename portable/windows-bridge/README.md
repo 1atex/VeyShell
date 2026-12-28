@@ -1,5 +1,7 @@
 # VeyShellSync for Windows
 
+This legacy utility connects only to veyshell.tech. For [self-hosted sync](../../selfhost/) use the Windows app from the preview branch. Keep setup codes and private recovery keys out of this utility.
+
 Transfer the Windows 2.5.4 server book to and from VeyShell Portable. This
 standalone CLI uses manual snapshots. It does not merge edits or run in the
 background.

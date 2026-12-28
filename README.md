@@ -10,6 +10,7 @@
   <a href="https://github.com/1atex/VeyShell/releases/latest"><strong>Download for Windows x64</strong></a> ·
   <a href="https://veyshell.tech/en/">Website</a> ·
   <a href="#benchmarks">Benchmarks</a> ·
+  <a href="selfhost/">Self-hosted sync</a> ·
   <a href="#build-from-source">Build from source</a> ·
   <a href="https://github.com/1atex/VeyShell/discussions">Discussions</a> ·
   <a href="LICENSE">GPL-3.0-only</a>
@@ -29,6 +30,12 @@
 3. Compare the server’s SHA-256 host key fingerprint with a trusted copy before accepting it.
 
 Open up to eight SSH tabs. Split two sessions side by side with <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>S</kbd> or toggle SFTP with <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>F</kbd>. Press <kbd>F1</kbd> for the full shortcut list.
+
+## Sync on your own server · Preview
+
+Keep the server list on one device, use VeyShell sync, or run the [open-source vault](selfhost/) on your own Linux host. The preview clients for Windows, iOS, Android and Linux encrypt profiles before upload. Saved passwords and exportable SSH keys require a separate opt-in. Self-hosted vaults work without Google or a VeyShell account.
+
+Start with the [English deployment guide](selfhost/README.md) or [инструкция на русском](selfhost/README.ru.md). Both cover the data visible to the operator, pairing, backups and recovery. Use the clients from this branch. The stable Windows 2.5.4 download and the standalone legacy bridge do not support private vaults.
 
 ## Server monitoring
 
