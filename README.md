@@ -1,33 +1,44 @@
 <p align="center">
-  <img src="assets/logo.svg" width="80" height="80" alt="">
-</p>
-<h1 align="center">VeyShell</h1>
-<p align="center">
-  <strong>SSH, SFTP, RDP, VNC and Telnet in tabs on Windows. Monitor servers and sync profiles on your own host.</strong><br>
-  Built with Rust, Win32, Direct2D and DirectWrite. Available in English and Russian.
-</p>
-<p align="center">
-  <a href="https://github.com/1atex/VeyShell/releases/latest"><strong>Download for Windows x64</strong></a> ·
-  <a href="https://veyshell.tech/en/">Website</a> ·
-  <a href="#benchmarks">Benchmarks</a> ·
-  <a href="selfhost/">Self-hosted sync</a> ·
-  <a href="#build-from-source">Build from source</a> ·
-  <a href="https://github.com/1atex/VeyShell/discussions">Discussions</a> ·
-  <a href="LICENSE">GPL-3.0-only</a>
-</p>
-<p align="center">
-  <a href="https://github.com/1atex/VeyShell/actions/workflows/build.yml"><img src="https://github.com/1atex/VeyShell/actions/workflows/build.yml/badge.svg" alt="Windows build"></a>
+  <picture>
+    <source media="(max-width: 600px) and (prefers-reduced-motion: reduce)" srcset="assets/readme/compact.png">
+    <source media="(max-width: 600px)" srcset="assets/readme/compact.gif">
+    <source media="(prefers-reduced-motion: reduce)" srcset="assets/readme/workbench.png">
+    <img src="assets/readme/workbench.gif" width="97.5%" alt="VeyShell — Remote access for Windows">
+  </picture><br>
+  <a href="https://github.com/1atex/VeyShell/releases/latest"><picture><source media="(max-width: 600px)" srcset="assets/readme/download-sm.png"><img src="assets/readme/download.png" width="41.5%" alt="Download VeyShell for Windows x64"></picture></a>
+  <a href="https://veyshell.tech/en/"><picture><source media="(max-width: 600px)" srcset="assets/readme/website-sm.png"><img src="assets/readme/website.png" width="24.7%" alt="VeyShell website"></picture></a>
+  <a href="https://github.com/1atex/VeyShell/discussions"><picture><source media="(max-width: 600px)" srcset="assets/readme/discussions-sm.png"><img src="assets/readme/discussions.png" width="29.6%" alt="Discussions"></picture></a>
 </p>
 
-![Dock SFTP next to an SSH terminal, then select two files for a direct server-to-server copy](assets/ssh-sftp.gif)
+<p align="center">
+  <strong>VeyShell</strong> puts SSH, SFTP, RDP, VNC and Telnet in tabs on Windows.<br>
+  Dock SFTP beside a terminal, monitor servers and sync profiles on your own host.
+</p>
+
+<p align="center">
+  <a href="#install-on-windows">Quick start</a> ·
+  <a href="#server-monitoring">Monitoring</a> ·
+  <a href="#sync-on-your-own-server">Self-hosted sync</a> ·
+  <a href="#connect-codex-or-claude-code-over-mcp">MCP</a> ·
+  <a href="#benchmarks">Benchmarks</a> ·
+  <a href="#build-from-source">Build</a>
+</p>
+
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="assets/terminal.png">
+  <img src="assets/ssh-sftp.gif" width="100%" alt="Dock SFTP next to an SSH terminal, then select two files for a direct server-to-server copy">
+</picture>
 
 <sub>VeyShell 2.5.3 with simulated servers on localhost · [Still image](assets/terminal.png)</sub>
 
-**MCP** · [Connect an agent](#connect-codex-or-claude-code-over-mcp) · [Try the deployment demo](https://veyshell.tech/en/mcp/?utm_source=github) · [Browse agent tools on ToolIndex](https://toolindex.org/)
-
 ## Install on Windows
 
-Choose the [x64 installer or portable ZIP](https://github.com/1atex/VeyShell/releases/latest). For the portable version, extract the entire folder and run `Veyra.exe`. Veyra is the internal executable name.
+The Windows x64 client runs in English or Russian. [Get the latest release](https://github.com/1atex/VeyShell/releases/latest) and choose a package.
+
+| Package | How to start |
+| :--- | :--- |
+| **Installer** | Run setup and launch the app from the final screen. The Start menu shortcut is named **Veyra**. |
+| **Portable ZIP** | Extract the entire folder and run `Veyra.exe`. Veyra is the internal executable name. |
 
 Already using [Scoop](https://github.com/1atex/scoop-bucket)? Run these commands in PowerShell.
 
@@ -38,12 +49,46 @@ scoop install veyshell/veyshell
 
 Launch with `veyshell` and update this installation with `scoop update veyshell`.
 
+The installer and executables in [GitHub Releases](https://github.com/1atex/VeyShell/releases/latest) use a self-signed certificate. Windows may show an untrusted publisher warning. See the release notes for checksums and update instructions.
+
+**First launch.** In 2.6.2, a new Windows profile shows a checked **Count this first launch anonymously** box. Uncheck it (or press Space) to opt out. Continuing with SSH, import, restore or sync sends one empty HTTPS request with the release version to veyshell.tech if checked. Dismissing the screen sends nothing. Existing profiles, upgrades and packaged Store builds do not send this event. No device ID, account, server address or session data is included. [Privacy details](https://veyshell.tech/en/privacy/#counts)
+
 ## First connection
 
 1. Add a server or press <kbd>Ctrl</kbd> + <kbd>I</kbd> to [import SSH hosts from MobaXterm, Termius or OpenSSH](https://github.com/1atex/VeyShell/discussions/3). The guide includes an example you can preview offline and a Russian translation.
 2. Compare the server’s SHA-256 host key fingerprint with a trusted copy before accepting it.
 
-Open up to eight SSH tabs. Split two sessions side by side with <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>S</kbd> or toggle SFTP with <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>F</kbd>. Press <kbd>F1</kbd> for the full shortcut list.
+Open up to eight SSH tabs. These shortcuts work in the Windows client.
+
+| Action | Shortcut |
+| :--- | :--- |
+| Split two sessions side by side | <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>S</kbd> |
+| Show or hide SFTP | <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>F</kbd> |
+| Open the full shortcut list | <kbd>F1</kbd> |
+
+## Server monitoring
+
+Check the load on a host, find the busiest processes and inspect containers, services and logs in the same SSH session.
+
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="assets/monitor.png">
+  <img src="assets/monitoring.gif" width="100%" alt="Switch from live metrics to processes, containers, services and system logs">
+</picture>
+
+<details>
+<summary>More screenshots · Transfers, Docker, Kubernetes and fleet monitoring</summary>
+
+| Server-to-server transfers | Docker and Kubernetes |
+| :--- | :--- |
+| [![Two remote directories open side by side](assets/transfer.png)](assets/transfer.png) | [![Container and workload status](assets/containers.png)](assets/containers.png) |
+| Copy files directly between Linux hosts when the source has SSH key access to the destination. | Inspect workloads alongside processes, services and logs. |
+
+| Live monitoring | Fleet summary |
+| :--- | :--- |
+| [![CPU usage and host metrics](assets/monitor.png)](assets/monitor.png) | [![Health summary across seven hosts](assets/summary.png)](assets/summary.png) |
+| Track CPU, memory, disk and network activity. Set up Telegram alerts for spikes. | Check selected hosts in parallel. VeyShell reuses open sessions and closes temporary connections after collecting metrics. |
+
+</details>
 
 ## Other connections on Windows
 
@@ -58,37 +103,15 @@ Use the **+** menu, press <kbd>Ctrl</kbd> + <kbd>K</kbd> or right-click a saved 
 
 No extra viewer or terminal installation is required on a standard Windows system. RDP needs the Windows Remote Desktop ActiveX component. Verify the server certificate before signing in. Redirection of the clipboard, drives, printers and local devices is disabled.
 
-VNC accepts a classic VNC password of up to 8 UTF-8 bytes. Leave it empty only for a server configured without authentication. VNC has no TLS or clipboard sharing in this version. **VNC, Telnet and Raw TCP traffic is unencrypted.** Use a trusted private network or a protected tunnel. These connections go directly to the address you enter and do not inherit SSH gateway settings, passwords or keys.
+VNC accepts a classic VNC password of up to 8 UTF-8 bytes. Leave it empty only for a server configured without authentication. VNC has no TLS or clipboard sharing in this version.
 
-![Open a Telnet connection in a VeyShell tab](assets/other-connections.png)
-
-## Sync on your own server
-
-Keep the server list on one device, use VeyShell sync, or run the [open-source vault](selfhost/) on your own Linux host. Windows 2.6.0 and the Linux, Android and iOS preview clients encrypt profiles before upload. Saved passwords and exportable SSH keys require a separate opt-in. Self-hosted vaults work without Google or a VeyShell account. [Individual device access](selfhost/README.md#revoke-one-device) lets the owner revoke one pairing code and rotate the vault encryption key while keeping the other devices connected.
-
-Start with the [English deployment guide](selfhost/README.md) or [инструкция на русском](selfhost/README.ru.md). Both cover the data visible to the operator, pairing, backups and recovery. [Download Windows and preview clients](https://github.com/1atex/VeyShell/releases/tag/v2.6.0). Linux users can choose a Debian package or tarball. The Android preview uses a temporary test signature. The iOS IPA needs Apple signing. Back up local profiles before replacing a preview build.
-
-Every device code grants read and write access to the entire synced book. Revoking a code blocks future sync for all its copies. It cannot remove data already downloaded or disconnect existing SSH sessions. Keep the owner key offline and refresh any Google recovery backup after switching to device access.
-
-## Server monitoring
-
-Check the load on a host, find the busiest processes and inspect containers, services and logs in the same SSH session.
-
-![Switch from live metrics to processes, containers, services and system logs](assets/monitoring.gif)
+> [!WARNING]
+> **VNC, Telnet and Raw TCP traffic is unencrypted.** Use a trusted private network or a protected tunnel. These connections go directly to the address you enter and do not inherit SSH gateway settings, passwords or keys.
 
 <details>
-<summary>Open the screenshot gallery</summary>
+<summary>See a Telnet session in a VeyShell tab</summary>
 
-
-| Server-to-server transfers | Docker and Kubernetes |
-| :--- | :--- |
-| [![Two remote directories open side by side](assets/transfer.png)](assets/transfer.png) | [![Container and workload status](assets/containers.png)](assets/containers.png) |
-| Copy files directly between Linux hosts when the source has SSH key access to the destination. | Inspect workloads alongside processes, services and logs. |
-
-| Live monitoring | Fleet summary |
-| :--- | :--- |
-| [![CPU usage and host metrics](assets/monitor.png)](assets/monitor.png) | [![Health summary across seven hosts](assets/summary.png)](assets/summary.png) |
-| Track CPU, memory, disk and network activity. Set up Telegram alerts for spikes. | Check selected hosts in parallel. VeyShell reuses open sessions and closes temporary connections after collecting metrics. |
+![Open a Telnet connection in a VeyShell tab](assets/other-connections.png)
 
 </details>
 
@@ -96,18 +119,37 @@ Check the load on a host, find the busiest processes and inspect containers, ser
 
 **X11 forwarding** starts the bundled X server on demand. The remote host needs `xauth` and SSH forwarding enabled for X11. Enable it only for hosts you trust.
 
+## Sync on your own server
+
+Keep the server list on one device, use VeyShell sync, or run the [open-source vault](selfhost/) on your own Linux host. Windows 2.6.0 and the Linux, Android and iOS preview clients encrypt profiles before upload. Saved passwords and exportable SSH keys require a separate opt-in. Self-hosted vaults work without Google or a VeyShell account. [Individual device access](selfhost/README.md#revoke-one-device) lets the owner revoke one pairing code and rotate the vault encryption key while keeping the other devices connected.
+
+Start with the [English deployment guide](selfhost/README.md) or [инструкция на русском](selfhost/README.ru.md). Both cover the data visible to the operator, pairing, backups and recovery.
+
+**Preview clients.** [Download Windows 2.6.0 and the Linux, Android and iOS previews](https://github.com/1atex/VeyShell/releases/tag/v2.6.0). Linux users can choose a Debian package or tarball. The Android preview uses a temporary test signature. The iOS IPA needs Apple signing. Back up local profiles before replacing a preview build.
+
+**Device access.** Every device code grants read and write access to the entire synced book. Revoking a code blocks future sync for all its copies. It cannot remove data already downloaded or disconnect existing SSH sessions. Keep the owner key offline and refresh any Google recovery backup after switching to device access.
+
 ## Connect Codex or Claude Code over MCP
 
-The local MCP server runs over stdio on Windows. A grant lets an agent run commands as your SSH user without asking each time, even while the app is closed.
+The local MCP server runs over stdio on Windows. [Try the deployment demo](https://veyshell.tech/en/mcp/?utm_source=github) · [Browse agent tools on ToolIndex](https://toolindex.org/)
+
+> [!IMPORTANT]
+> A grant lets an agent run commands as your SSH user without asking each time, even while the app is closed.
 
 1. Choose a low-privilege SSH profile. Right-click it, copy the MCP setup instructions and review the grant. Keep the command private and out of version control.
 2. In PowerShell, run the line for your client. Codex stores the binding in your personal configuration. Claude Code uses the current project.
 3. Ask the agent to call `server_info` and verify the host. On a Unix host, use `ssh_exec` with `id -un` to check the remote account.
 4. For a group, start with `group_info` and specify the target IDs for each command or SFTP upload. Check each result separately.
 
+### Upload permissions
+
 Right-click a bound host or group and open **MCP upload access**. The default asks before each transfer. Block uploads entirely, or select a local build folder to allow unattended uploads from that folder and its subfolders only. Use a dedicated output folder without credentials. Other local paths and links are blocked in folder mode. Each host and group binding has its own setting. This controls only `sftp_upload`. It does not restrict remote shell commands.
 
-Check `sftp_upload.mode` in `server_info` or `group_info`. For `ssh_exec`, a lost connection or timeout after dispatch can yield `status: "unknown"`. Check the remote state before retrying. Group results count `succeeded`, `failed` and `unknown` separately. An unknown result sets `isError`.
+Check `sftp_upload.mode` in `server_info` or `group_info`.
+
+### When a connection drops
+
+For `ssh_exec`, a lost connection or timeout after dispatch can yield `status: "unknown"`. Check the remote state before retrying. Group results count `succeeded`, `failed` and `unknown` separately. An unknown result sets `isError`.
 
 Choose **Revoke MCP access** when finished.
 
@@ -115,7 +157,12 @@ Choose **Revoke MCP access** when finished.
 
 ### One SSH session in the background
 
-Each client received the same stream of 1,000 lines per second from a local SSH server. Memory is in MiB. CPU is the percentage of the whole machine used by the client and its helpers. Values are medians of three launches. The last column also shows the full range.
+Each client received the same stream of 1,000 lines per second from a local SSH server. Memory is in MiB. CPU is the percentage of the whole machine used by the client and its helpers. Values are medians of three launches. The full results include the CPU range for streaming.
+
+![Private memory for one background SSH stream in MiB. PuTTY 0.83 used 4.9, VeyShell 2.5.3 used 33.4, MobaXterm Home 26.7 used 79.6 and Tabby 1.0.238 used 329.2.](assets/readme/memory.png)
+
+<details>
+<summary>Full results · Private memory, total memory and CPU range</summary>
 
 | Windows client | Private idle | Private stream | Total idle | Total stream | CPU idle | CPU stream |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -123,6 +170,8 @@ Each client received the same stream of 1,000 lines per second from a local SSH 
 | VeyShell 2.5.3 | 29.4 | 33.4 | 57.3 | 61.3 | <0.01% | 0.69% (0.42–2.26%) |
 | MobaXterm Home 26.7 | 74.7 | 79.6 | 187.7 | 193.9 | 0.34% | 1.45% (1.38–1.52%) |
 | Tabby 1.0.238 | 309.0 | 329.2 | 623.4 | 644.8 | 0.11% | 1.70% (1.60–2.60%) |
+
+</details>
 
 PuTTY used the least memory. VeyShell used 33.4 MiB of private memory while streaming, compared with 79.6 MiB for MobaXterm Home and 329.2 MiB for Tabby. VeyShell’s CPU use varied considerably across launches.
 
@@ -164,7 +213,7 @@ With one tab streaming output, median CPU use fell from 3.49% to 1.77% while the
 
 ## Build from source
 
-On Windows x64, install Rust 1.94 or later with the `x86_64-pc-windows-msvc` toolchain, Visual Studio Build Tools with **Desktop development with C++** and the Windows SDK, and Python 3. Make sure `curl.exe` and `tar.exe` are on your PATH.
+VeyShell uses Rust, Win32, Direct2D and DirectWrite. On Windows x64, install Rust 1.94 or later with the `x86_64-pc-windows-msvc` toolchain, Visual Studio Build Tools with **Desktop development with C++** and the Windows SDK, and Python 3. Make sure `curl.exe` and `tar.exe` are on your PATH.
 
 Run these commands in PowerShell from the repository root.
 
@@ -180,14 +229,14 @@ Run tests with `cargo test --workspace --release --locked` or inspect the [Windo
 
 ### GitHub Actions
 
+[![Windows build](https://github.com/1atex/VeyShell/actions/workflows/build.yml/badge.svg)](https://github.com/1atex/VeyShell/actions/workflows/build.yml)
+
 Every push and pull request runs formatting checks, Clippy, tests and a Windows x64 release build. To download a build, open a successful [workflow run](https://github.com/1atex/VeyShell/actions/workflows/build.yml) and look under **Artifacts**.
 
 - **VeyShell-Windows-x64-unsigned** includes a portable ZIP, an NSIS installer and SHA-256 checksums.
 - **X11-sources** contains the matching Cygwin/X source packages.
 
-In 2.6.2, a new Windows profile shows a checked **Count this first launch anonymously** box. Uncheck it (or press Space) to opt out. Continuing with SSH, import, restore or sync sends one empty HTTPS request with the release version to veyshell.tech if checked. Dismissing the screen sends nothing. Existing profiles, upgrades and packaged Store builds do not send this event. No device ID, account, server address or session data is included. [Privacy details](https://veyshell.tech/en/privacy/#counts)
-
-CI builds are unsigned. The installer and executables in [GitHub Releases](https://github.com/1atex/VeyShell/releases/latest) use a self-signed certificate. Windows may show an untrusted publisher warning. See the release notes for checksums and update instructions.
+CI builds are unsigned.
 
 ## Questions and feedback
 
