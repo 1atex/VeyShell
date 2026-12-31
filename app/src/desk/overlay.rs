@@ -241,6 +241,7 @@ impl Frame<'_> {
         let w = if site { 590. } else { 488. };
         let notice = || assistant::wrap(&d.notice, 46);
         let h = match panel {
+            Panel::Editor if matches!(d.kind, SshRoute(access_route::Action::Proxy(_))) => 411.,
             Panel::Editor if external => 426.,
             Panel::Editor => 156. + 65. * d.edit.len() as f32,
             Panel::Source => 287.,
@@ -305,6 +306,7 @@ impl Frame<'_> {
                 Rename => tr!("Переименовать"),
                 Arrange(arrange::Action::Rename(_)) => tr!("Переименовать папку"),
                 Arrange(_) => tr!("Переместить в папку"),
+                SshRoute(access_route::Action::Proxy(kind)) => kind.label(),
                 SshRoute(_) => tr!("Поиск шлюза"),
                 Viewer => tr!("Просмотр файлов SFTP"),
                 RenameProfile(_) => tr!("Переименовать сервер"),
@@ -334,7 +336,7 @@ impl Frame<'_> {
             Panel::Source => "download",
             Panel::Access => "key",
             _ => match d.kind {
-                ExternalProtocol(_) => "conversion_path",
+                ExternalProtocol(_) | SshRoute(access_route::Action::Proxy(_)) => "conversion_path",
                 Hardware(_) => "memory",
                 Role(_) => "group",
                 SharedPassword | FillLogins | AiSettings | Permissions => "key",
@@ -444,7 +446,7 @@ impl Frame<'_> {
                     (
                         SshRoute(access_route::Action::Open(d.selected)),
                         "key",
-                        tr!("Вход по SSH и шлюз"),
+                        tr!("Прокси и вход SSH"),
                     ),
                     (
                         CopyMcp(d.selected),
@@ -691,6 +693,20 @@ impl Frame<'_> {
                     Rename | MakeDir(_) | NewFile(_) => vec![tr!("Имя")],
                     Arrange(arrange::Action::Rename(_)) => vec![tr!("Новое название папки")],
                     Arrange(_) => vec![tr!("Путь · Web / Prod  ·  пустое поле — в корень")],
+                    SshRoute(access_route::Action::Proxy(_)) => {
+                        vec![
+                            tr!("Адрес прокси · хост:порт"),
+                            tr!("Логин прокси · необязательно"),
+                            if d.ssh_route
+                                .as_deref()
+                                .is_some_and(|e| e.has_password(d.kind))
+                            {
+                                tr!("Пароль сохранён · для замены введите новый")
+                            } else {
+                                tr!("Пароль прокси")
+                            },
+                        ]
+                    }
                     SshRoute(_) => vec![tr!("Имя, группа, логин или адрес сервера")],
                     Viewer => vec![tr!("Расширения через запятую · log, txt, json")],
                     RenameProfile(_) => vec![tr!("Имя в VeyShell · до 80 символов")],
@@ -770,6 +786,22 @@ impl Frame<'_> {
                     );
                     self.bind(field, Focus(i))
                 }
+                if matches!(d.kind, SshRoute(access_route::Action::Proxy(_))) {
+                    self.small(
+                        rect(x + 24., y + 276., w - 48., 21.),
+                        tr!("Можно вставить в адрес сразу хост:порт:логин:пароль."),
+                    );
+                    self.small(
+                        rect(x + 24., y + 298., w - 48., 21.),
+                        tr!("Пароль передаётся до прокси без шифрования."),
+                    );
+                    self.text_button(
+                        rect(x + 16., y + h - 64., 132., 43.),
+                        Dismiss,
+                        tr!("Отмена"),
+                        "",
+                    );
+                }
                 if d.ai_editor() {
                     self.ai_key_control(rect(x + 22., y + h - 64., w - 207., 43.));
                 }
@@ -833,7 +865,9 @@ impl Frame<'_> {
                 self.button(
                     rect(x + w - 174., y + h - 64., 151., 43.),
                     SaveEdit,
-                    if d.kind == Viewer {
+                    if matches!(d.kind, SshRoute(access_route::Action::Proxy(_))) {
+                        tr!("Далее")
+                    } else if d.kind == Viewer {
                         tr!("Выбрать .exe")
                     } else if matches!(d.kind, Ops(_) | SharedPassword | Migrate(_)) {
                         tr!("Проверить")

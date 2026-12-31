@@ -23,7 +23,7 @@ static LINKS: veyra_i18n::Pair<[(&str, &str, Act); 14]> = veyra_i18n::pair!([
     ("Поиск", "search", Show(Panel::Search)),
     ("Настройки", "settings", Go(Settings)),
     ("Новый сервер", "add", Login),
-    ("Шрифт терминала", "terminal", Show(Panel::Typography)),
+    ("Настройки терминала", "terminal", Show(Panel::Typography)),
     ("Сводка", "equalizer", Digest(fleet::Command::Open)),
     ("Отключено", "close", Surface),
 ]);
@@ -590,7 +590,7 @@ impl Frame<'_> {
             cy,
             255.,
             Show(Panel::Typography),
-            tr!("Шрифт и интервал"),
+            tr!("Настройки терминала"),
             "terminal",
         );
 

@@ -399,6 +399,11 @@ impl Frame<'_> {
         let Some(title) = node.label(d) else { return };
         let mut items = Vec::with_capacity(6);
         if let Server(i) = node {
+            items.push((
+                SshRoute(access_route::Action::Open(i)),
+                "conversion_path",
+                tr!("Прокси и вход SSH"),
+            ));
             items.push((External(Some(i)), "conversion_path", external::LABEL));
             items.push((CopyMcp(i), "content_copy", tr!("Скопировать MCP")));
             if d.server_mcp {

@@ -55,8 +55,13 @@ fn place_form(l: &mut Layout, t: &Tab, width: f32, height: f32) {
     }
 
     // Keep the EDIT children on whole DIPs even when the window height is fractional.
-    let step = ((h - 294.) / 4.).floor().min(84.);
-    let row = |i: f32| r.y + 94. + i * step;
+    let notice = if t.view.interruption.is_some() {
+        20.
+    } else {
+        0.
+    };
+    let step = ((h - 294. - notice) / 4.).floor().clamp(68., 84.);
+    let row = |i: f32| r.y + 94. + notice + i * step;
     let secret = row(4.) + 7.;
     l.fields = [
         rect(x, row(1.), 360., 42.),
@@ -153,6 +158,8 @@ impl Frame<'_> {
             } else {
                 (tr!("Подключение по SSH"), "terminal")
             }
+        } else if v.interruption.is_some() {
+            (tr!("Связь потеряна"), "terminal")
         } else if t.selected.is_some() {
             (tr!("Параметры сервера"), "dns")
         } else if v.phase == Phase::Ended {
@@ -195,6 +202,9 @@ impl Frame<'_> {
             self.text(rect(x + 80., body.y + 16., CONTENT - 96., 25.), &v.account);
             self.small(rect(x + 80., body.y + 41., CONTENT - 96., 23.), status);
         } else {
+            if let Some(detail) = &v.interruption {
+                self.small(rect(x + 4., y + 63., CONTENT - 8., 21.), detail);
+            }
             self.login_fields(t, l);
         }
         self.login_actions(t, l);
@@ -368,6 +378,7 @@ impl Frame<'_> {
                 ForgetPassword if v.key => tr!("Отвязать"),
                 ForgetPassword => tr!("Забыть"),
                 Save => tr!("Сохранить"),
+                Submit if v.interruption.is_some() => tr!("Переподключиться"),
                 Submit if t.files_only => tr!("Открыть SFTP"),
                 Submit => tr!("Подключиться"),
                 Trust => tr!("Подтвердить"),
@@ -478,7 +489,10 @@ mod tests {
                 t.access.generated = generated;
                 t.access.external = external;
                 t.access.stored = !key;
-                for files in [false, true] {
+                for (files, interrupted) in
+                    [(false, false), (true, false), (false, true), (true, true)]
+                {
+                    t.view.interruption = interrupted.then(|| "Disconnected".to_owned());
                     t.files_only = files;
                     place_form(&mut l, &t, width, height);
                     let has = |id| l.buttons.iter().any(|(b, _)| *b == id);

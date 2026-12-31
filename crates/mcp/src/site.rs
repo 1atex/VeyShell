@@ -160,6 +160,7 @@ impl Site {
         ));
         let mut login = Login {
             method: Method::Agent,
+            proxy: None,
             jump: None,
             host: host.clone(),
             port: port.parse()?,
@@ -227,6 +228,7 @@ impl Site {
             let l = &mut self.login;
             let login = Login {
                 method: l.method,
+                proxy: None,
                 jump: None,
                 host: l.host.clone(),
                 port: l.port,

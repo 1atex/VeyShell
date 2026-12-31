@@ -668,9 +668,8 @@ impl Workspace {
             | SurfaceBlur(_)
             | SurfaceReset
             | SurfaceHex => d.set_containers(a),
-            FontFace(_) | FontSpacing(_) | FontSize(_) | FontReset => {
-                self.typography_command(a, editing_font)
-            }
+            FontFace(_) | FontSpacing(_) | FontSize(_) | FontReset | AnsiPalette(_)
+            | EditAnsiColor(_) | ClipboardMode(_) => self.typography_command(a, editing_font),
             BackTone(_) | BackArea(_) | BackLevel(_) | BackPick | BackReuse | BackRemove => {
                 self.background_command(a)
             }
@@ -1263,6 +1262,8 @@ impl Workspace {
                             VK_NEXT => S::Page(1),
                             VK_PRIOR => S::Page(-1),
                             VK_DELETE => S::Direct,
+                            VK_S => S::Proxy(veyra_ssh::ProxyKind::Socks5),
+                            VK_H => S::Proxy(veyra_ssh::ProxyKind::Http),
                             VK_F if ctrl => S::Find,
                             _ => return true,
                         };
@@ -1403,6 +1404,17 @@ impl Workspace {
                     VK_K if ctrl && d.panel.is_none() => self.desk_action(Show(Panel::Search)),
                     VK_V if ctrl && editor => {
                         if let Some(mut s) = paste(self.hwnd) {
+                            match d.proxy_paste(&s) {
+                                Ok(false) => {}
+                                result => {
+                                    s.zeroize();
+                                    if let Err(e) = result {
+                                        dialog(self.hwnd, &e, MB_ICONWARNING);
+                                    }
+                                    self.redraw();
+                                    return true;
+                                }
+                            }
                             if d.kind == SharedPassword
                                 && (s.chars().any(char::is_control) || s.len() > 4096)
                             {

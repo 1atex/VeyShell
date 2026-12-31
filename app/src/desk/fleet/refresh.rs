@@ -148,6 +148,9 @@ fn probe(
         let options = access_route::Options::read(p).map_err(|_| tr!("Проверьте параметры SSH"))?;
         let mut login = access_route::saved_login(p, options.method, pins.clone())
             .map_err(|_| tr!("Нужен вход в SSH"))?;
+        login.proxy = options
+            .connection_proxy(p)
+            .map_err(|_| tr!("Проверьте параметры SSH"))?;
         login.jump = options
             .jump(book, &pins)
             .map_err(|_| tr!("Проверьте вход на шлюз"))?;

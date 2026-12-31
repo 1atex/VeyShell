@@ -24,12 +24,16 @@ pub(super) fn server(t: &Tab) -> String {
 impl Desk {
     pub(super) fn api_secret(&self, i: usize) -> bool {
         self.kind == SharedPassword
-            || (self.ai_editor() || self.kind == Journal(journal::Command::Telegram)) && i == 2
+            || (self.ai_editor()
+                || matches!(self.kind, SshRoute(access_route::Action::Proxy(_)))
+                || self.kind == Journal(journal::Command::Telegram))
+                && i == 2
     }
     pub fn clear_api_key(&mut self) {
         if matches!(
             self.kind,
             SharedPassword
+                | SshRoute(access_route::Action::Proxy(_))
                 | Snippet(_)
                 | Ops(crate::toolbox::Action::Compose
                     | crate::toolbox::Action::Change(..)

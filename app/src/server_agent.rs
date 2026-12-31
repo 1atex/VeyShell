@@ -63,6 +63,11 @@ fn identity(login: &Login) -> Result<(String, Value), String> {
         login.key,
         pin
     ]);
+    // Keep existing bindings for unmodified routes. A proxy change requires a new grant.
+    let data = match &login.proxy {
+        Some(proxy) => json!([data, proxy]),
+        None => data,
+    };
     Ok((pin, data))
 }
 
@@ -73,9 +78,15 @@ fn resolve(p: &Profile, book: &[Profile]) -> Result<Target, String> {
     let pins = root()?.join("known_hosts");
     let options = Options::read(p)?;
     let mut login = saved_login(p, options.method, pins.clone())?;
+    login.proxy = options.connection_proxy(p)?;
     login.jump = options.jump(book, &pins)?;
     login.validate().map_err(|e| e.to_string())?;
     let (pin, main) = identity(&login)?;
+    let main = if let Some(token) = &options.proxy_credential {
+        json!([main, token])
+    } else {
+        main
+    };
     let gateway = if let Some(j) = login.jump.as_mut() {
         let (pin, data) = identity(&j.login)?;
         j.fingerprint = Some(pin);

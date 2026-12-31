@@ -14,6 +14,7 @@ pub enum Phase {
 #[derive(Default)]
 pub struct View {
     pub phase: Phase,
+    pub interruption: Option<String>,
     pub account: String,
     pub endpoint: String,
     pub received: usize,

@@ -2,7 +2,7 @@ use super::{Event, Events, Login, Method, trust::Verifier};
 use anyhow::{Context, Result, bail, ensure};
 use russh::{
     MethodKind,
-    client::{AuthResult, Handle, KeyboardInteractiveAuthResponse as Response},
+    client::{AuthResult, Handle, KeyboardInteractiveAuthResponse as Response, Prompt},
     keys::{
         PrivateKeyWithHashAlg,
         agent::{AgentIdentity, client::AgentClient},
@@ -23,7 +23,7 @@ pub(super) async fn authenticate(
     let secret = std::mem::take(&mut login.secret);
     let user = login.user.as_str();
     let result = match login.method {
-        Method::Interactive => return keyboard(login, ssh, out, gateway).await,
+        Method::Interactive => return keyboard(login, ssh, out, gateway, None).await,
         Method::Agent => agent(ssh, user).await?,
         Method::Form => {
             if let Some(path) = &login.key {
@@ -33,7 +33,22 @@ pub(super) async fn authenticate(
                 ssh.authenticate_publickey(user, PrivateKeyWithHashAlg::new(Arc::new(key), hash))
                     .await?
             } else {
-                ssh.authenticate_password(user, secret.as_str()).await?
+                // Discover methods on the verified transport before sending a secret.
+                // A failed password attempt must never be retried through PAM.
+                let AuthResult::Failure {
+                    partial_success: false,
+                    remaining_methods,
+                } = ssh.authenticate_none(user).await?
+                else {
+                    tr!(bail!("Сервер отклонил данные для входа"));
+                };
+                if remaining_methods.contains(&MethodKind::Password) {
+                    ssh.authenticate_password(user, secret.as_str()).await?
+                } else if remaining_methods.contains(&MethodKind::KeyboardInteractive) {
+                    return keyboard(login, ssh, out, gateway, Some(secret)).await;
+                } else {
+                    tr!(bail!("Сервер отклонил данные для входа"));
+                }
             }
         }
     };
@@ -44,7 +59,7 @@ pub(super) async fn authenticate(
             partial_success: true,
             remaining_methods,
         } if remaining_methods.contains(&MethodKind::KeyboardInteractive) => {
-            keyboard(login, ssh, out, gateway).await
+            keyboard(login, ssh, out, gateway, None).await
         }
         AuthResult::Failure {
             partial_success: true,
@@ -120,11 +135,39 @@ fn label(s: &str) -> String {
         .collect()
 }
 
+fn pam_password(user: &str, name: &str, instructions: &str, prompts: &[Prompt]) -> bool {
+    let [prompt] = prompts else {
+        return false;
+    };
+    if prompt.echo || !name.is_empty() || !instructions.is_empty() {
+        return false;
+    }
+    let text = prompt.prompt.trim_matches([' ', '\t']);
+    if text.eq_ignore_ascii_case("Password:") {
+        return true;
+    }
+    // FreeBSD OpenPAM's remote default is "Password for %u@%h:".
+    // %h is the server's own hostname, which may differ from the dialed IP.
+    let Some(host) = text
+        .strip_prefix("Password for ")
+        .and_then(|s| s.strip_prefix(user))
+        .and_then(|s| s.strip_prefix('@'))
+        .and_then(|s| s.strip_suffix(':'))
+    else {
+        return false;
+    };
+    !host.is_empty()
+        && host
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'-' | b'_'))
+}
+
 async fn keyboard(
     login: &Login,
     ssh: &mut Handle<Verifier>,
     out: &Events,
     gateway: bool,
+    mut password: Option<Zeroizing<String>>,
 ) -> Result<()> {
     let mut response = ssh
         .authenticate_keyboard_interactive_start(login.user.as_str(), None)
@@ -145,7 +188,17 @@ async fn keyboard(
                     "Слишком много запросов при интерактивном входе"
                 ));
                 let mut answers = Zeroizing::new(Vec::new());
+                // Consume even on a mismatch. Subsequent rounds may be MFA.
+                let mut automatic = password.take().filter(|value| {
+                    !value.is_empty()
+                        && value.len() <= 4096
+                        && pam_password(&login.user, &name, &instructions, &prompts)
+                });
                 for prompt in prompts {
+                    if let Some(mut answer) = automatic.take() {
+                        answers.push(std::mem::take(&mut *answer));
+                        continue;
+                    }
                     let (reply, accept) = oneshot::channel();
                     let role = if gateway {
                         tr!("Шлюз")
@@ -184,4 +237,41 @@ async fn keyboard(
         }
     }
     tr!(bail!("Сервер не завершил интерактивный вход"))
+}
+
+#[test]
+fn pam_autofill_requires_one_unambiguous_hidden_password_prompt() {
+    let prompt = |s: &str, echo| Prompt {
+        prompt: s.into(),
+        echo,
+    };
+    let matches = |s| pam_password("fixture", "", "", &[prompt(s, false)]);
+    assert!(matches("Password: "));
+    assert!(matches("Password for fixture@bsd.local:"));
+    for other in [
+        "Verification code:",
+        "One-time password:",
+        "New Password:",
+        "Password for other@bsd.local:",
+        "Password for fixture@bsd.local: OTP:",
+        "Password:\n",
+        "",
+    ] {
+        assert!(!matches(other));
+    }
+    let single = [prompt("Password:", false)];
+    assert!(!pam_password("fixture", "MFA", "", &single));
+    assert!(!pam_password("fixture", "", "Enter OTP", &single));
+    assert!(!pam_password(
+        "fixture",
+        "",
+        "",
+        &[prompt("Password:", true)]
+    ));
+    assert!(!pam_password(
+        "fixture",
+        "",
+        "",
+        &[prompt("Password:", false), prompt("Code:", false)],
+    ));
 }

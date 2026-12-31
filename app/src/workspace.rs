@@ -240,6 +240,11 @@ impl Workspace {
         if !self.tabs[self.current].text_surface() {
             return;
         }
+        // Even a rejected write can race a disconnect. Never save the input
+        // itself or replay it to a new shell.
+        if self.tabs[self.current].is_online() && !bytes.is_empty() {
+            self.tabs[self.current].continuity.typed = true;
+        }
         let enter =
             !bytes.starts_with(b"\x1b[200~") && bytes.iter().any(|b| matches!(b, b'\r' | b'\n'));
         if self.write(self.current, bytes) {
@@ -308,7 +313,7 @@ impl Workspace {
             PathBuf::from(std::env::var_os("LOCALAPPDATA").ok_or(tr!("LOCALAPPDATA недоступен"))?)
                 .join("Veyra/known_hosts");
         let jump = options.jump(&self.book.entries, &pins)?;
-        if enroll && (!form || jump.is_some()) {
+        if enroll && (!form || jump.is_some() || options.proxy.is_some()) {
             return Err(tr!(
                 "Установка ключа доступна только при прямом входе с паролем. Проверьте F8."
             )
@@ -329,6 +334,7 @@ impl Workspace {
         };
         let login = Login {
             method: options.method,
+            proxy: options.connection_proxy(&profile)?,
             jump,
             host,
             port,
@@ -383,6 +389,7 @@ impl Workspace {
         t.x11 = false;
         self.fields.clear_secret();
         self.fields.enable(false);
+        t.view.interruption = None;
         t.view.phase = Phase::Connecting;
         t.view.hover = None;
         t.monitor.bind_history(&profile);
@@ -423,11 +430,21 @@ impl Workspace {
         t.view.focus = None;
     }
     fn stop(&mut self, i: usize) {
+        self.stop_with_notice(i, None);
+    }
+    fn stop_with_notice(&mut self, i: usize, notice: Option<String>) {
         self.reset_session(i);
         let t = &mut self.tabs[i];
+        t.view.interruption = notice.map(|detail| {
+            if t.continuity.typed {
+                tr!(format!("Ввод не повторён. {detail}"))
+            } else {
+                detail
+            }
+        });
         t.continuity = Default::default();
         t.term = Terminal::new(t.term.size());
-        if t.view.phase == Phase::Connecting {
+        if t.view.phase == Phase::Connecting && t.view.interruption.is_none() {
             t.view.phase = Phase::Idle;
             t.view.account.clear()
         } else {
@@ -551,6 +568,15 @@ impl Workspace {
                     }
                     Event::Closed(error) => {
                         let account = self.tabs[i].view.account.clone();
+                        // An explicit disconnect from the server ends the session
+                        // without auto-retry. Keep other tabs usable while idle.
+                        if self.tabs[i].is_online()
+                            && self.tabs[i].interrupted().is_none()
+                            && error.is_some()
+                        {
+                            self.stop_with_notice(i, error);
+                            break;
+                        }
                         let error = if let Some(info) = self.tabs[i].interrupted() {
                             Some(tr!(format!(
                                 "Соединение прервано. {info}\n{}",

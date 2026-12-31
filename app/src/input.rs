@@ -1,5 +1,4 @@
 use crate::{layout::Button, native::*, scene::Phase, workspace::Workspace};
-use veyra_i18n::tr;
 use windows::Win32::UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*};
 
 impl Workspace {
@@ -312,25 +311,6 @@ impl Workspace {
             }
             VK_D if shift && ctrl && self.tabs[self.current].view.phase == Phase::Online => {
                 self.activate(Button::Submit)
-            }
-            VK_C if ctrl && shift => {
-                if let Some(s) = self.tabs[self.current].term.selected() {
-                    let _ = copy(self.hwnd, &s);
-                }
-            }
-            VK_V if ctrl && shift && self.tabs[self.current].view.phase == Phase::Online => {
-                if let Some(text) = paste(self.hwnd)
-                    && (!text.contains(['\n', '\r'])
-                        || dialog(
-                            self.hwnd,
-                            tr!(
-                                "Вставить несколько строк в терминал? Команды могут выполниться сразу."
-                            ),
-                            MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING,
-                        ) == IDYES)
-                {
-                    self.send(self.tabs[self.current].term.paste(&text));
-                }
             }
             VK_PRIOR | VK_NEXT if shift => {
                 self.tabs[self.current]

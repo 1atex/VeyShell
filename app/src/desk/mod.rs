@@ -205,6 +205,9 @@ pub enum Act {
     SurfaceHex,
     FontFace(usize),
     FontSpacing(usize),
+    AnsiPalette(usize),
+    EditAnsiColor(usize),
+    ClipboardMode(usize),
     FontSize(i8),
     FontReset,
     BackTone(usize),
@@ -501,6 +504,8 @@ impl Desk {
             Style(_) => self.light as usize,
             FontFace(_) => self.typography.face,
             FontSpacing(_) => self.typography.spacing,
+            AnsiPalette(_) => self.typography.ansi_mode(),
+            ClipboardMode(_) => self.typography.classic_clipboard as usize,
             SurfaceMode(_)
             | SurfaceLight(_)
             | SurfaceTint(_)

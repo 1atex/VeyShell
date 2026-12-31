@@ -51,6 +51,8 @@ fn index(target: Button) -> Option<usize> {
             | Style(i)
             | FontFace(i)
             | FontSpacing(i)
+            | AnsiPalette(i)
+            | ClipboardMode(i)
             | SurfaceMode(i)
             | SurfaceTint(i)
             | SurfaceLight(i)

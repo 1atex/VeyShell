@@ -55,7 +55,9 @@ pub(super) async fn connect(
     let mut config = client::Config::default();
     config.nodelay = true;
     config.window_size = 8 * 1024 * 1024;
-    config.keepalive_interval = Some(Duration::from_secs(10));
+    // russh clears its unanswered count on incoming traffic. With two
+    // unanswered probes it stops a silent connection on the third tick.
+    config.keepalive_interval = Some(Duration::from_secs(30));
     config.keepalive_max = 2;
     if let Some(pin) = &verifier.expected {
         tr!(ensure!(
@@ -70,6 +72,9 @@ pub(super) async fn connect(
             .await
             .context(tr!("Шлюз не открыл туннель к серверу"))?;
         client::connect_stream(config, channel.into_stream(), verifier).await?
+    } else if let Some(proxy) = &login.proxy {
+        let socket = proxy.connect(&login.host, login.port).await?;
+        client::connect_stream(config, socket, verifier).await?
     } else {
         client::connect(config, (login.host.as_str(), login.port), verifier).await?
     };
@@ -216,14 +221,16 @@ async fn initial(
         Err(e) => return Err(e).context(tr!("Истекло время подключения")),
         Ok(Err(e))
             if reconnect
-                && matches!(
-                    e.downcast_ref::<russh::Error>(),
-                    Some(
-                        russh::Error::IO(_)
-                            | russh::Error::Disconnect
-                            | russh::Error::KeepaliveTimeout
-                    )
-                ) =>
+                && ((login.proxy.is_some()
+                    && (e.is::<std::io::Error>() || e.is::<tokio::time::error::Elapsed>()))
+                    || matches!(
+                        e.downcast_ref::<russh::Error>(),
+                        Some(
+                            russh::Error::IO(_)
+                                | russh::Error::Disconnect
+                                | russh::Error::KeepaliveTimeout
+                        )
+                    )) =>
         {
             return Err(e.context(Transport));
         }
@@ -396,6 +403,7 @@ mod tests {
         ] {
             let login = Login {
                 method: Default::default(),
+                proxy: None,
                 jump: None,
                 host: "127.0.0.1".into(),
                 port: 1,

@@ -11,6 +11,7 @@ russh = { version = "0.67.1", default-features = false, features = ["ring", "cip
 tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "macros", "sync", "fs", "io-util", "process"] }
 zeroize.workspace = true
 anyhow = "1"
+base64 = "0.22.1"
 russh-sftp = "4.0.0"
 futures-util = {version = "0.3", default-features=false, features=["std"]}
 tempfile = "3"

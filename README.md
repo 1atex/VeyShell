@@ -51,7 +51,7 @@ Launch with `veyshell` and update this installation with `scoop update veyshell`
 
 The installer and executables in [GitHub Releases](https://github.com/1atex/VeyShell/releases/latest) use a self-signed certificate. Windows may show an untrusted publisher warning. See the release notes for checksums and update instructions.
 
-**First launch.** In 2.6.2, a new Windows profile shows a checked **Count this first launch anonymously** box. Uncheck it (or press Space) to opt out. Continuing with SSH, import, restore or sync sends one empty HTTPS request with the release version to veyshell.tech if checked. Dismissing the screen sends nothing. Existing profiles, upgrades and packaged Store builds do not send this event. No device ID, account, server address or session data is included. [Privacy details](https://veyshell.tech/en/privacy/#counts)
+**First launch.** Since 2.6.2, a new Windows profile shows a checked **Count this first launch anonymously** box. Uncheck it (or press Space) to opt out. Continuing with SSH, import, restore or sync sends one empty HTTPS request with the release version to veyshell.tech if checked. Dismissing the screen sends nothing. Existing profiles, upgrades and packaged Store builds do not send this event. No device ID, account, server address or session data is included. [Privacy details](https://veyshell.tech/en/privacy/#counts)
 
 ## First connection
 
@@ -65,6 +65,14 @@ Open up to eight SSH tabs. These shortcuts work in the Windows client.
 | Split two sessions side by side | <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>S</kbd> |
 | Show or hide SFTP | <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>F</kbd> |
 | Open the full shortcut list | <kbd>F1</kbd> |
+
+### SSH routes and terminal preferences in 2.6.3
+
+Select a saved server and click **Proxy and SSH login** or press <kbd>F8</kbd>. Choose **SOCKS5** or **HTTP CONNECT**, enter a local or remote proxy such as `127.0.0.1:1080` or `[::1]:8080`, then save. The proxy resolves the target hostname. For an authenticated proxy, enter its own username and password or paste `host:port:username:password` into the address box. Windows Credential Manager stores proxy credentials locally. SOCKS5 username/password and HTTP Basic send credentials to the proxy without encryption. Use a trusted network. ProxyJump cannot be chained with these routes. A failed proxy connection stops the attempt. Route settings are local to this PC and take effect on the next login. Changing the route invalidates an existing MCP grant for that endpoint.
+
+**Password / key** also works with standard single-password keyboard-interactive prompts such as FreeBSD OpenPAM. Additional challenges require a manual answer. SSH keepalives run after 30 seconds of inactivity. Reconnecting never replays input.
+
+In **Terminal settings**, select **VGA** for a dark blue background in Midnight Commander. Click any of the 16 swatches to edit it. The **Custom** palette is saved separately. Choose **Classic** clipboard mode to copy on selection or Enter, paste on right-click and open command output with Ctrl + right-click. Ctrl + Shift + C/V use the physical key positions in both modes.
 
 ## Server monitoring
 

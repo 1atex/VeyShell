@@ -829,7 +829,24 @@ impl Frame<'_> {
                 "more_horiz",
                 false,
             );
-            let more = rect(x, y + 185., side, 42.);
+            let compact = d.height - y < 514.;
+            let proxy_width = if compact { 112. } else { side };
+            self.button(
+                rect(x, y + 185., proxy_width, 42.),
+                SshRoute(access_route::Action::Open(i)),
+                if compact {
+                    tr!("Прокси")
+                } else {
+                    tr!("Прокси и вход SSH")
+                },
+                "conversion_path",
+                false,
+            );
+            let more = if compact {
+                rect(x + 117., y + 185., side - 117., 42.)
+            } else {
+                rect(x, y + 231., side, 42.)
+            };
             c.stacked(
                 more,
                 8.,
@@ -842,8 +859,12 @@ impl Frame<'_> {
             );
             self.bind(more, HostDetails);
             c.label(
-                rect(x + 18., more.y, side - 64., more.h),
-                tr!("Сведения и управление"),
+                rect(more.x + 14., more.y, more.w - 52., more.h),
+                if compact {
+                    tr!("Сведения")
+                } else {
+                    tr!("Сведения и управление")
+                },
                 Font::Heavy,
                 p.ink,
             );
@@ -854,7 +875,7 @@ impl Frame<'_> {
             if !d.custom.details {
                 return;
             }
-            let top = y + 231.;
+            let top = more.y + 46.;
             let info = (d.height - top - 62.).clamp(174., 236.);
             self.hardware_card(rect(x, top, side, info), h, i);
             self.text_button(

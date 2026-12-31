@@ -3,6 +3,8 @@ pub mod agent;
 mod authentication;
 pub mod authkey;
 mod connection;
+mod proxy;
+pub use proxy::{Proxy, ProxyKind};
 mod continuity;
 mod directory;
 pub use directory::Directory;
@@ -51,6 +53,7 @@ pub struct Jump {
 pub struct Login {
     pub method: Method,
     pub jump: Option<Jump>,
+    pub proxy: Option<Proxy>,
     pub host: String,
     pub port: u16,
     pub user: String,
@@ -83,10 +86,16 @@ impl Login {
             self.method == Method::Form || (self.key.is_none() && self.secret.is_empty()),
             "Лишние данные для выбранного способа входа"
         ));
+        if let Some(proxy) = &self.proxy {
+            ensure!(
+                proxy.valid() && self.jump.is_none(),
+                tr!("Проверьте адрес сервера и параметры прокси.")
+            );
+        }
         if let Some(jump) = &self.jump {
             let gateway = &jump.login;
             tr!(ensure!(
-                gateway.jump.is_none(),
+                gateway.jump.is_none() && gateway.proxy.is_none(),
                 "Вложенные шлюзы не поддерживаются"
             ));
             tr!(ensure!(
@@ -238,6 +247,7 @@ impl Session {
         tr!(ensure!(
             login.method == Method::Form
                 && login.jump.is_none()
+                && login.proxy.is_none()
                 && login.key.is_none()
                 && !login.files_only,
             "Установить ключ можно только при входе в терминал по паролю"
@@ -352,15 +362,16 @@ async fn serve(
     let jump_pin = gateway.as_ref().map(|(_, pin)| pin.clone());
     let routing = routes::serve(&ssh, routes, out);
     tokio::pin!(routing);
-    let Some(mut channel) = channel else {
+    let Some(channel) = channel else {
         let session = timeout(Duration::from_secs(15), sftp::subsystem(&ssh))
             .await
             .context(tr!("Нет ответа SFTP"))??;
-        out.send(Event::Ready {
+        out.post(Event::Ready {
             gateway: jump_pin,
             fingerprint,
             tmux: false,
-        })?;
+        })
+        .await?;
         tokio::select! {
             result = &mut disconnected => return continuity::disconnected(result),
             _ = &mut routing => {},
@@ -373,40 +384,67 @@ async fn serve(
         }
         return Ok(());
     };
-    out.send(Event::Ready {
+    out.post(Event::Ready {
         gateway: jump_pin,
         fingerprint,
         tmux,
-    })?;
+    })
+    .await?;
     let tracking = directory::serve(&ssh, tmux_name.filter(|_| tmux), dir_rx, out);
     tokio::pin!(tracking);
     let observing = watch.run(&ssh, out);
     tokio::pin!(observing);
     let worker = sftp::serve(&ssh, files, out, store, None);
     tokio::pin!(worker);
-    loop {
-        tokio::select! {
-            _=&mut worker=>{
-                if ssh.is_closed() {
-                    return continuity::disconnected(disconnected.await);
+    // A write can be waiting for remote channel window credit even after
+    // the socket dies. Poll reads and disconnects independently. Keep the
+    // writer alive across reads so a partial paste is never retried.
+    let (mut reader, writer) = channel.split();
+    let writing = async {
+        while let Some(cmd) = input.recv().await {
+            timeout(Duration::from_secs(90), async {
+                match cmd {
+                    Input::Data(bytes) => writer.data_bytes(bytes).await,
+                    Input::Resize(w, h) => writer.window_change(w, h, 0, 0).await,
                 }
-                break;
-            },
-            _=&mut routing=>break,
-            _=&mut observing=>break,
-            _=&mut tracking=>break,
-            cmd=input.recv()=>match cmd{
-                Some(Input::Data(bytes))=>channel.data_bytes(bytes).await.context(Transport)?,
-                Some(Input::Resize(w,h))=>channel.window_change(w,h,0,0).await.context(Transport)?,
-                None=>break,
-            },
-            msg=channel.wait()=>match msg{
-                Some(ChannelMsg::Data{data}|ChannelMsg::ExtendedData{data,..})=>out.send(Event::Output(data.to_vec()))?,
-                Some(ChannelMsg::Close|ChannelMsg::Eof)=>break,
-                None=>return continuity::disconnected(disconnected.await),
-                _=>{}
+            })
+            .await
+            .context(Transport)?
+            .context(Transport)?;
+        }
+        Ok(())
+    };
+    let reading = async {
+        while let Some(msg) = reader.wait().await {
+            match msg {
+                ChannelMsg::Data { data } | ChannelMsg::ExtendedData { data, .. } => {
+                    out.post(Event::Output(data.to_vec())).await?;
+                }
+                ChannelMsg::Close | ChannelMsg::Eof => return Ok(true),
+                _ => {}
             }
         }
+        Ok::<_, anyhow::Error>(false)
+    };
+    tokio::select! {
+        // A queued EOF wins over a simultaneous socket close. An intentional
+        // logout must not start a fresh shell.
+        biased;
+        result = reading => {
+            if !result? {
+                return continuity::disconnected(disconnected.await);
+            }
+        }
+        result = &mut disconnected => return continuity::disconnected(result),
+        result = writing => return result,
+        _ = &mut worker => {
+            if ssh.is_closed() {
+                return continuity::disconnected(disconnected.await);
+            }
+        }
+        _ = &mut routing => {},
+        _ = &mut observing => {},
+        _ = &mut tracking => {},
     }
     Ok(())
 }

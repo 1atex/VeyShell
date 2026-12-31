@@ -1,4 +1,6 @@
 mod access;
+mod idle;
+mod proxy;
 use super::Tmux;
 use crate::{Event, Input, Login, Session};
 use russh::{
@@ -115,6 +117,7 @@ fn fixture_login(
     let pins = dir.path().join("pins");
     move || Login {
         method: Default::default(),
+        proxy: None,
         jump: None,
         host: "127.0.0.1".into(),
         port,

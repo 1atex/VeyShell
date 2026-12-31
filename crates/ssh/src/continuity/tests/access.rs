@@ -2,6 +2,8 @@ use super::*;
 use crate::{Jump, Method};
 use std::borrow::Cow;
 
+mod pam;
+
 struct Gateway(Option<russh::keys::PublicKey>);
 impl server::Handler for Gateway {
     type Error = Error;

@@ -8,7 +8,7 @@ use std::{
 };
 use veyra_i18n::tr;
 use veyra_ssh::{Login, Method, Tmux};
-use windows::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_ICONWARNING};
+use windows::Win32::UI::WindowsAndMessaging::MB_ICONWARNING;
 use zeroize::Zeroizing;
 
 const DELAYS: [u64; 6] = [1, 2, 4, 8, 15, 30];
@@ -30,6 +30,7 @@ struct Account {
     pins: PathBuf,
     files_only: bool,
     source: Source,
+    proxy: Option<veyra_ssh::Proxy>,
     jump: Option<(Profile, Method, Option<String>)>,
 }
 
@@ -43,6 +44,7 @@ impl Account {
             files_only,
             source,
             jump,
+            proxy,
         } = self;
         let method = if matches!(source, Source::Agent) {
             Method::Agent
@@ -74,6 +76,7 @@ impl Account {
             Source::External(path) => (Some(path), Zeroizing::default()),
         };
         Ok(Login {
+            proxy,
             jump,
             method,
             host,
@@ -92,6 +95,7 @@ pub(crate) struct Continuity {
     account: Option<Account>,
     fingerprint: Option<String>,
     pub(super) tmux: Option<Tmux>,
+    pub(super) typed: bool,
     attempts: usize,
     online_since: Option<Instant>,
 }
@@ -136,6 +140,7 @@ impl Continuity {
                 .transpose()
                 .map_err(|e| e.to_string())?,
             account: source.map(|source| Account {
+                proxy: login.proxy.clone(),
                 jump,
                 host: login.host.clone(),
                 port: login.port,
@@ -182,6 +187,20 @@ impl Tab {
         self.assistant.question = crate::assistant::msg_first_question().into();
         let c = &mut self.continuity;
         self.preset_pending = c.attempts == 0 && !self.files_only;
+        if c.attempts > 0 && !self.files_only {
+            let mark = if tmux {
+                tr!("[VeyShell] Связь прервалась. Повторный вход в tmux.\r\n")
+            } else {
+                tr!("[VeyShell] Связь прервалась. Открыта новая оболочка.\r\n")
+            };
+            self.term.feed(mark.as_bytes());
+            if c.typed {
+                self.term.feed(
+                    tr!("[VeyShell] Ввод не повторён. Проверьте результат команды.\r\n").as_bytes(),
+                );
+            }
+        }
+        c.typed = false;
         if !tmux {
             c.tmux = None;
         }
@@ -224,18 +243,26 @@ impl Workspace {
             .account
             .clone()
             .ok_or(tr!("Введите данные для входа заново."))?;
+        let target = Profile {
+            name: String::new(),
+            group: String::new(),
+            badge: Default::default(),
+            user: account.user.clone(),
+            host: account.host.clone(),
+            port: account.port,
+        };
+        let options = access_route::Options::read(&target)?;
+        if options.connection_proxy(&target)? != account.proxy
+            || (account.jump.is_none() && options.has_gateway())
+        {
+            return Err(tr!("Маршрут SSH изменился. Подключитесь вручную.").into());
+        }
         if let Some((gateway, method, _)) = &account.jump {
-            let target = Profile {
-                name: String::new(),
-                group: String::new(),
-                badge: Default::default(),
-                user: account.user.clone(),
-                host: account.host.clone(),
-                port: account.port,
-            };
+            let route = access_route::Options::read(gateway)?;
             if !self.book.entries.iter().any(|p| p.same_endpoint(gateway))
-                || access_route::Options::read(gateway)?.method != *method
-                || !access_route::Options::read(&target)?.via(gateway)
+                || !route.direct()
+                || route.method != *method
+                || !options.via(gateway)
             {
                 return Err(tr!("Параметры шлюза изменились. Подключитесь вручную.").into());
             }
@@ -254,21 +281,12 @@ impl Workspace {
             wake,
         )
         .map_err(|e| e.to_string())?;
-        let online = t.is_online();
         let source = t.monitor.history.take();
         self.reset_session(i);
         let t = &mut self.tabs[i];
         t.monitor.history = source;
         if !t.files_only {
             t.term.restart();
-            if online {
-                let mark = if t.continuity.tmux.is_some() {
-                    tr!("[VeyShell] Связь прервалась. Повторный вход в tmux.\r\n")
-                } else {
-                    tr!("[VeyShell] Связь прервалась. Открыта новая оболочка.\r\n")
-                };
-                t.term.feed(mark.as_bytes());
-            }
         }
         t.view.phase = Phase::Connecting;
         t.attach(session);
@@ -292,21 +310,17 @@ impl Workspace {
         let t = &self.tabs[i];
         let account = t.view.account.clone();
         let warning = t.interrupted();
-        match self.retry(i) {
-            Ok(()) => {
-                if let Some(text) = warning {
-                    dialog(self.hwnd, &format!("{account}\n{text}"), MB_ICONWARNING);
-                }
-            }
-            Err(error) => {
-                self.stop(i);
-                let extra = warning.unwrap_or_default();
-                dialog(
-                    self.hwnd,
-                    &format!("{account}\n{reason}\n{error}\n{extra}"),
-                    MB_ICONERROR,
-                );
-            }
+        if let Err(error) = self.retry(i) {
+            self.stop_with_notice(i, Some(error));
+        }
+        // Only interrupt the user for an outstanding command with unknown
+        // outcome. A routine network loss must not disable the entire window.
+        if let Some(text) = warning {
+            dialog(
+                self.hwnd,
+                &format!("{account}\n{reason}\n{text}"),
+                MB_ICONWARNING,
+            );
         }
     }
 }
@@ -338,6 +352,7 @@ mod tests {
     fn no_reconnect_for_manual_secrets_or_presets_on_resume() {
         let mut login = Login {
             method: Method::Form,
+            proxy: None,
             jump: None,
             host: "example.invalid".into(),
             port: 22,
@@ -385,7 +400,9 @@ mod tests {
         assert!(tab.continuity.account.is_none());
         assert!(tab.preset_pending);
         tab.continuity.attempts = 1;
+        tab.continuity.typed = true;
         tab.connected("test".into(), false);
+        assert!(!tab.continuity.typed);
         assert!(!tab.preset_pending);
     }
 }

@@ -3,6 +3,7 @@ mod batch;
 mod keys;
 pub(crate) mod mcp;
 mod password_import;
+pub(crate) mod proxy;
 pub(crate) mod sync;
 pub(crate) mod sync_secrets;
 mod vault;

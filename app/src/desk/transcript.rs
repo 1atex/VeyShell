@@ -1,7 +1,8 @@
 use super::components::{Frame, Palette};
 use crate::{
     layout::Layout,
-    native::{copy, focus, pressed},
+    native::{copy, dialog, focus, paste, pressed},
+    scene::Phase,
     workspace::Workspace,
 };
 use veyra_i18n::tr;
@@ -20,6 +21,24 @@ pub(crate) struct Controls {
     menu: Option<Count>,
     drag: Option<f32>,
     notice: Option<&'static str>,
+    copied_enter: bool,
+}
+
+// Use physical C/V positions regardless of layout. Synthetic key events may
+// have no scan code. Extended keys (e.g. mute) can share the low byte.
+fn clipboard_key(key: VIRTUAL_KEY, lparam: isize) -> Option<VIRTUAL_KEY> {
+    match (lparam >> 16) & 0x1ff {
+        0x2e => Some(VK_C),
+        0x2f => Some(VK_V),
+        0 if matches!(key, VK_C | VK_V) => Some(key),
+        _ => None,
+    }
+}
+
+fn right_click_pastes(classic: bool, mouse_keys: usize) -> bool {
+    // Use the state captured for this mouse event, even if Ctrl has since been released.
+    const MK_CONTROL: usize = 0x0008;
+    classic && mouse_keys & MK_CONTROL == 0
 }
 
 #[derive(Clone, Copy)]
@@ -225,11 +244,43 @@ impl Workspace {
             Err(OutputError::Unavailable) => tr!("Нет распознанного вывода команд"),
         };
         self.transcript.menu = None;
+        self.copy_notice(message);
+    }
+
+    fn copy_notice(&mut self, message: &'static str) {
         self.transcript.notice = Some(message);
         unsafe {
             SetTimer(Some(self.hwnd), TIMER, 2100, None);
         }
         self.redraw();
+    }
+
+    fn copy_selection(&mut self, clear: bool) -> bool {
+        let term = &mut self.tabs[self.current].term;
+        let Some(text) = term.selected().filter(|s| !s.is_empty()) else {
+            return false;
+        };
+        if copy(self.hwnd, &text).is_err() {
+            self.copy_notice(tr!("Не удалось открыть буфер обмена"));
+        } else if clear {
+            term.clear_selection();
+            self.redraw();
+        }
+        true
+    }
+
+    fn paste_terminal(&mut self) {
+        if self.tabs[self.current].view.phase == Phase::Online
+            && let Some(text) = paste(self.hwnd)
+            && (!text.contains(['\n', '\r'])
+                || dialog(
+                    self.hwnd,
+                    tr!("Вставить несколько строк в терминал? Команды могут выполниться сразу."),
+                    MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING,
+                ) == IDYES)
+        {
+            self.send(self.tabs[self.current].term.paste(&text));
+        }
     }
 
     fn wheel_at(&mut self, i: usize, x: f32, y: f32, delta: i16) {
@@ -346,7 +397,36 @@ impl Workspace {
             self.redraw();
             return true;
         }
+        let classic = self.desk.typography.classic_clipboard;
+        if classic && self.selecting && m.message == WM_LBUTTONUP {
+            self.copy_selection(false);
+            // Let the normal selection path release mouse capture.
+            return false;
+        }
+        if m.message == WM_KEYDOWN && key == VK_RETURN {
+            if m.lParam.0 & (1 << 30) == 0 {
+                self.transcript.copied_enter = classic
+                    && !pressed(VK_CONTROL)
+                    && !pressed(VK_SHIFT)
+                    && !pressed(VK_MENU)
+                    && self.copy_selection(true);
+            }
+            // Do not leak repeated Enter events to the shell after clearing.
+            return self.transcript.copied_enter;
+        }
         if m.message == WM_KEYDOWN && pressed(VK_SHIFT) && !pressed(VK_MENU) {
+            if pressed(VK_CONTROL)
+                && let Some(shortcut) = clipboard_key(key, m.lParam.0)
+            {
+                if m.lParam.0 & (1 << 30) == 0 {
+                    if shortcut == VK_C {
+                        self.copy_selection(false);
+                    } else {
+                        self.paste_terminal();
+                    }
+                }
+                return true;
+            }
             match key {
                 VK_HOME if !term.alternate() => {
                     let (_, max) = term.history();
@@ -410,12 +490,16 @@ impl Workspace {
             self.redraw();
             return true;
         }
+        let right = m.message == WM_RBUTTONUP && self.layout.grid.contains(x, y);
+        if right && right_click_pastes(classic, m.wParam.0) {
+            focus(self.hwnd);
+            self.paste_terminal();
+            return true;
+        }
         if self.tabs[self.current].embedded.is_some() {
             return false;
         }
-        if (m.message == WM_RBUTTONUP && self.layout.grid.contains(x, y))
-            || (m.message == WM_LBUTTONDOWN && menu.button.contains(x, y))
-        {
+        if right || (m.message == WM_LBUTTONDOWN && menu.button.contains(x, y)) {
             focus(self.hwnd);
             self.open_output();
             return true;
@@ -440,6 +524,24 @@ impl Workspace {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn clipboard_shortcuts_use_physical_keys_and_ignore_extended_scan_codes() {
+        assert_eq!(clipboard_key(VK_PACKET, 0x002e0001), Some(VK_C));
+        assert_eq!(clipboard_key(VK_PACKET, 0x002f0001), Some(VK_V));
+        assert_eq!(clipboard_key(VK_C, 0), Some(VK_C));
+        assert_eq!(clipboard_key(VK_V, 0), Some(VK_V));
+        assert_eq!(clipboard_key(VK_C, 0x012e0001), None);
+        assert_eq!(clipboard_key(VK_V, 0x002d0001), None);
+    }
+
+    #[test]
+    fn only_a_plain_classic_right_click_pastes() {
+        assert!(right_click_pastes(true, 0));
+        assert!(!right_click_pastes(true, 8));
+        assert!(!right_click_pastes(false, 0));
+        assert!(!right_click_pastes(false, 8));
+    }
+
     #[test]
     fn scrollbar_tracks_both_limits_and_the_pointer_grab() {
         let l = Layout::new(1000., 700., true);

@@ -42,7 +42,7 @@ impl EventListener for Replies {
             Event::PtyWrite(s) => s,
             Event::ColorRequest(index, answer) => {
                 let rgb = match index {
-                    0..=255 => color::rgb(Color::Indexed(index as u8)),
+                    0..=255 => color::rgb(Color::Indexed(index as u8), &color::palette()),
                     n if n == NamedColor::Foreground as usize => color::FOREGROUND,
                     n if n == NamedColor::Background as usize => color::BACKGROUND,
                     n if n == NamedColor::Cursor as usize => color::CURSOR,
@@ -261,21 +261,27 @@ impl Terminal {
     pub fn selected(&self) -> Option<String> {
         self.state.get()?.term.selection_to_string()
     }
+    pub fn clear_selection(&mut self) {
+        if let Some(state) = self.state.get_mut() {
+            state.term.selection = None;
+        }
+    }
     pub fn draw(&self, mut visit: impl FnMut(Glyph<'_>)) {
         let view = self.state().term.renderable_content();
+        let ansi = color::palette();
         for item in view.display_iter {
             let c = item.cell;
             if c.flags.contains(Flags::WIDE_CHAR_SPACER) {
                 continue;
             }
-            let mut fg = color::rgb(c.fg);
-            let mut bg = color::rgb(c.bg);
+            let mut fg = color::rgb(c.fg, &ansi);
+            let mut bg = color::rgb(c.bg, &ansi);
             if c.flags.contains(Flags::INVERSE) {
                 std::mem::swap(&mut fg, &mut bg);
             }
             if view.selection.is_some_and(|s| s.contains(item.point)) {
                 bg = color::SELECTION;
-                fg = color::ANSI[15];
+                fg = ansi[15];
             }
             if view.cursor.shape != CursorShape::Hidden && view.cursor.point == item.point {
                 bg = color::CURSOR;
@@ -299,7 +305,7 @@ impl Terminal {
         }
     }
 }
-pub use color::{ANSI, BACKGROUND};
+pub use color::{ANSI, BACKGROUND, VGA, set_ansi_palette};
 
 #[cfg(test)]
 mod tests {
@@ -383,6 +389,51 @@ mod tests {
         t.feed(b"\x1b[?1049l");
         assert_eq!(t.history(), (0, 2000));
     }
+    #[test]
+    fn palette_changes_existing_cells_and_osc_but_not_extended_colors() {
+        let mut t = Terminal::new(Size { cols: 80, rows: 24 });
+        t.feed(b"\x1b[44mA\x1b[48;5;4mB\x1b[104mC\x1b[48;5;21mD\x1b[48;2;1;2;3mE");
+        let colors = |t: &Terminal| {
+            let mut cells = Vec::new();
+            t.draw(|g| {
+                if g.row == 0 && g.col < 5 {
+                    cells.push(g.bg);
+                }
+            });
+            cells
+        };
+        let default = colors(&t);
+        set_ansi_palette(VGA);
+        let classic = colors(&t);
+        let reply = t.feed(b"\x1b]4;4;?\x07");
+        let mut custom = VGA;
+        custom[4] = 0x123456;
+        set_ansi_palette(custom);
+        let edited = colors(&t);
+        let custom_reply = t.feed(b"\x1b]4;4;?\x07");
+        set_ansi_palette(ANSI);
+        assert_eq!(default, [ANSI[4], ANSI[4], ANSI[12], 0x0000ff, 0x010203]);
+        assert_eq!(classic, [0x0000aa, 0x0000aa, 0x5555ff, 0x0000ff, 0x010203]);
+        assert_eq!(colors(&t), default);
+        assert_eq!(edited, [0x123456, 0x123456, 0x5555ff, 0x0000ff, 0x010203]);
+        assert!(String::from_utf8_lossy(&custom_reply).contains("rgb:1212/3434/5656"));
+        assert!(String::from_utf8_lossy(&reply).contains("rgb:0000/0000/aaaa"));
+    }
+
+    #[test]
+    fn clearing_selection_preserves_scrollback_position() {
+        let mut t = Terminal::new(Size { cols: 80, rows: 2 });
+        t.feed(b"alpha\r\nbeta\r\ngamma");
+        t.scroll(1);
+        t.select(0, 0, true);
+        assert!(t.selected().is_none_or(|s| s.is_empty()));
+        t.select(4, 0, false);
+        assert_eq!(t.selected().as_deref(), Some("alpha"));
+        t.clear_selection();
+        assert_eq!(t.history().0, 1);
+        assert!(t.selected().is_none());
+    }
+
     #[test]
     fn app_keys_and_bracketed_paste() {
         let mut t = Terminal::new(Size { cols: 80, rows: 24 });

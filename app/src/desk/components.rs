@@ -110,6 +110,7 @@ impl Palette {
     }
     pub(crate) fn publish(d: &Desk) {
         CURRENT.set(Self::new(d));
+        veyra_terminal::set_ansi_palette(d.typography.ansi_colors());
     }
     pub(crate) fn dialog_edge(&self) -> u32 {
         mix(

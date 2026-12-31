@@ -7,7 +7,7 @@ use std::{
     path::{Path, PathBuf},
 };
 use veyra_i18n::tr;
-use veyra_ssh::{Jump, Login, Method};
+use veyra_ssh::{Jump, Login, Method, Proxy, ProxyKind};
 use windows::Win32::UI::WindowsAndMessaging::MB_ICONWARNING;
 use zeroize::Zeroizing;
 
@@ -20,6 +20,7 @@ pub enum Action {
     Find,
     Page(isize),
     Use(usize),
+    Proxy(ProxyKind),
     Direct,
     Save,
 }
@@ -30,6 +31,10 @@ use Action as A;
 pub(crate) struct Options {
     pub method: Method,
     gateway: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proxy: Option<Proxy>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) proxy_credential: Option<String>,
 }
 
 fn id(p: &Profile) -> String {
@@ -44,6 +49,36 @@ fn path(p: &Profile) -> Result<PathBuf, String> {
 }
 
 impl Options {
+    fn credential_key(&self, p: &Profile) -> Option<String> {
+        Some(auth::proxy::name(
+            &id(p),
+            self.proxy.as_ref()?,
+            self.proxy_credential.as_deref()?,
+        ))
+    }
+
+    pub fn connection_proxy(&self, p: &Profile) -> Result<Option<Proxy>, String> {
+        let mut proxy = self.proxy.clone();
+        if let Some(key) = self.credential_key(p) {
+            let pair = auth::proxy::load(&key)?;
+            let (user, password) = pair
+                .split_once('\n')
+                .filter(|(u, s)| !u.is_empty() && !s.is_empty())
+                .ok_or(tr!("Проверьте параметры SSH"))?;
+            proxy
+                .as_mut()
+                .ok_or(tr!("Проверьте параметры SSH"))?
+                .set_credentials(user, password)
+                .map_err(|e| e.to_string())?;
+        }
+        Ok(proxy)
+    }
+    pub fn direct(&self) -> bool {
+        self.gateway.is_none() && self.proxy.is_none()
+    }
+    pub fn has_gateway(&self) -> bool {
+        self.gateway.is_some()
+    }
     pub fn via(&self, p: &Profile) -> bool {
         self.gateway.as_ref() == Some(&id(p))
     }
@@ -53,8 +88,22 @@ impl Options {
     fn from_path(path: &Path) -> Result<Self, String> {
         match fs::File::open(path) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
-            Ok(f) if f.metadata().is_ok_and(|m| m.len() <= 1024) => serde_json::from_reader(f)
-                .map_err(|_| tr!("Повреждены параметры SSH. Подключение остановлено.").into()),
+            Ok(f) if f.metadata().is_ok_and(|m| m.len() <= 1024) => {
+                let err = tr!("Повреждены параметры SSH. Подключение остановлено.");
+                let options: Self = serde_json::from_reader(f).map_err(|_| err)?;
+                if options.proxy_credential.as_ref().is_some_and(|id| {
+                    options.proxy.is_none()
+                        || id.len() != 32
+                        || !id.bytes().all(|b| b.is_ascii_hexdigit())
+                }) || options
+                    .proxy
+                    .as_ref()
+                    .is_some_and(|p| !p.valid() || options.gateway.is_some())
+                {
+                    return Err(err.into());
+                }
+                Ok(options)
+            }
             _ => Err(tr!("Не удалось прочитать параметры SSH").into()),
         }
     }
@@ -84,7 +133,7 @@ impl Options {
             .find(|p| &id(p) == gate)
             .ok_or(tr!("Шлюз не найден. Проверьте параметры SSH по F8."))?;
         let options = Self::read(p)?;
-        if options.gateway.is_some() {
+        if !options.direct() {
             return Err(tr!("У шлюза уже есть свой шлюз. Поддерживается один переход.").into());
         }
         Ok(Some(saved_gateway(
@@ -134,6 +183,7 @@ pub(crate) fn saved_login(p: &Profile, method: Method, pins: PathBuf) -> Result<
         pins,
         files_only: false,
         method,
+        proxy: None,
         jump: None,
     })
 }
@@ -141,6 +191,7 @@ pub(crate) fn saved_login(p: &Profile, method: Method, pins: PathBuf) -> Result<
 pub(super) struct Editor {
     target: Profile,
     initial: Options,
+    pending: Option<Zeroizing<String>>,
     options: Options,
     search: String,
     matches: Vec<usize>,
@@ -148,6 +199,73 @@ pub(super) struct Editor {
     gateway: Option<Profile>,
 }
 impl Editor {
+    pub(super) fn has_password(&self, act: Act) -> bool {
+        self.options.proxy_credential.is_some()
+            && self
+                .options
+                .proxy
+                .as_ref()
+                .is_some_and(|p| act == SshRoute(A::Proxy(p.kind)))
+    }
+    fn pair(&self) -> Result<Option<Zeroizing<String>>, String> {
+        if let Some(pair) = &self.pending {
+            return Ok(Some(pair.clone()));
+        }
+        self.options
+            .credential_key(&self.target)
+            .map(|key| auth::proxy::load(&key))
+            .transpose()
+    }
+
+    fn set_proxy(&mut self, kind: ProxyKind, fields: &[String]) -> Result<(), String> {
+        let mut proxy = Proxy::parse(kind, &fields[0]).map_err(|e| e.to_string())?;
+        let (user, password) = (fields[1].as_str(), fields[2].as_str());
+        if user.is_empty() && password.is_empty() {
+            self.pending = None;
+            self.options.proxy_credential = None;
+        } else if password.is_empty() {
+            // Never move a saved password across hosts, protocols or accounts.
+            if self.options.proxy.as_ref() != Some(&proxy)
+                || self
+                    .pair()?
+                    .as_ref()
+                    .is_none_or(|v| v.split_once('\n').is_none_or(|(u, _)| u != user))
+            {
+                return Err(tr!("Введите пароль для этого прокси и логина.").into());
+            }
+        } else {
+            proxy
+                .set_credentials(user, password)
+                .map_err(|e| e.to_string())?;
+            proxy.set_credentials("", "").map_err(|e| e.to_string())?;
+            self.options.proxy_credential = Some(auth::proxy::new_id()?);
+            self.pending = Some(Zeroizing::new(format!("{user}\n{password}")));
+        }
+        self.gateway = None;
+        self.options.gateway = None;
+        self.options.proxy = Some(proxy);
+        Ok(())
+    }
+
+    fn clear_proxy(&mut self) {
+        self.options.proxy = None;
+        self.options.proxy_credential = None;
+        self.pending = None;
+    }
+
+    fn persist(&self, file: &Path) -> Result<(), String> {
+        if Options::from_path(file)? != self.initial {
+            return Err(tr!("Профиль изменился. Откройте настройки заново.").into());
+        }
+        auth::proxy::commit(
+            file,
+            self.initial.credential_key(&self.target).as_deref(),
+            self.options.credential_key(&self.target).as_deref(),
+            self.pending.as_ref().map(|s| s.as_str()),
+            |file| self.options.write(file),
+        )
+    }
+
     fn filter(&mut self, profiles: &[Profile]) {
         self.page = 0;
         let query = self.search.to_lowercase();
@@ -165,6 +283,49 @@ impl Editor {
             })
             .map(|(i, _)| i)
             .collect();
+    }
+}
+
+// Accept the four-field format used by proxy providers without displaying
+// the password in the unmasked address field. Bracketed IPv6 is supported.
+fn split_paste(value: &str) -> Option<(&str, &str, &str)> {
+    let end = if value.starts_with('[') {
+        value.find(']')? + 1
+    } else {
+        value.find(':')?
+    };
+    let fields = value.get(end..)?.strip_prefix(':')?;
+    let (port, auth) = fields.split_once(':')?;
+    let (user, password) = auth.split_once(':')?;
+    Some((&value[..end + 1 + port.len()], user, password))
+}
+
+impl Desk {
+    pub(super) fn proxy_paste(&mut self, value: &str) -> Result<bool, String> {
+        let SshRoute(A::Proxy(kind)) = self.kind else {
+            return Ok(false);
+        };
+        if value.chars().any(char::is_control) {
+            return Err(tr!("Введите значение в одну строку без управляющих знаков.").into());
+        }
+        if self.edit_idx != 0 {
+            return Ok(false);
+        }
+        let Some((address, user, password)) = split_paste(value) else {
+            if value.contains('@') || value.contains("://") {
+                return Err(tr!("Вставьте хост:порт или хост:порт:логин:пароль.").into());
+            }
+            return Ok(false);
+        };
+        let mut proxy = Proxy::parse(kind, address).map_err(|e| e.to_string())?;
+        proxy
+            .set_credentials(user, password)
+            .map_err(|e| e.to_string())?;
+        self.edit(
+            SshRoute(A::Proxy(kind)),
+            vec![address.to_string(), user.to_string(), password.to_string()],
+        );
+        Ok(true)
     }
 }
 
@@ -196,6 +357,7 @@ impl Workspace {
             let mut editor = Editor {
                 target: p.clone(),
                 initial: options.clone(),
+                pending: None,
                 options,
                 search: String::new(),
                 matches: vec![],
@@ -228,11 +390,34 @@ impl Workspace {
                     .get(row + e.page * PAGE)
                     .and_then(|&i| profiles.get(i))
                 {
+                    e.clear_proxy();
                     e.gateway = Some(p.clone());
                     e.options.gateway = Some(id(p));
                 }
             }
+            A::Proxy(kind) => {
+                let addr = e
+                    .options
+                    .proxy
+                    .as_ref()
+                    .filter(|p| p.kind == kind)
+                    .map(Proxy::address)
+                    .unwrap_or_else(|| match kind {
+                        ProxyKind::Socks5 => "127.0.0.1:1080".into(),
+                        ProxyKind::Http => "127.0.0.1:8080".into(),
+                    });
+                let login = if e.options.proxy.as_ref().is_some_and(|p| p.kind == kind) {
+                    e.pair()?
+                        .and_then(|v| v.split_once('\n').map(|(u, _)| u.to_string()))
+                        .unwrap_or_default()
+                } else {
+                    String::new()
+                };
+                d.edit(SshRoute(a), vec![addr, login, String::new()]);
+                d.select_all = true;
+            }
             A::Direct => {
+                e.clear_proxy();
                 e.gateway = None;
                 e.options.gateway = None;
             }
@@ -251,14 +436,24 @@ impl Workspace {
                         .gateway
                         .as_ref()
                         .ok_or(tr!("Выберите доступный шлюз или прямое соединение."))?;
-                    if !profiles.iter().any(|v| v.same_endpoint(p))
-                        || Options::read(p)?.gateway.is_some()
-                    {
+                    if !profiles.iter().any(|v| v.same_endpoint(p)) || !Options::read(p)?.direct() {
                         return Err(tr!("Шлюз недоступен или использует другой шлюз.").into());
                     }
                     tr!(format!("через {}", p.endpoint()))
+                } else if let Some(proxy) = &e.options.proxy {
+                    format!("{} · {}", proxy.kind.label(), proxy.address())
                 } else {
                     tr!("напрямую").into()
+                };
+                let via = if e.options.proxy_credential.is_some() {
+                    format!(
+                        "{via}\n{}",
+                        tr!(
+                            "Логин и пароль прокси сохранятся в диспетчере учётных данных Windows."
+                        )
+                    )
+                } else {
+                    via
                 };
                 let label = match e.options.method {
                     Method::Form => tr!("Пароль или ключ"),
@@ -272,9 +467,7 @@ impl Workspace {
                         e.target.endpoint()
                     )),
                 ) {
-                    e.options
-                        .write(&path(&e.target)?)
-                        .map_err(|e| e.to_string())?;
+                    e.persist(&path(&e.target)?)?;
                     d.ssh_route = None;
                     d.panel = None;
                 }
@@ -284,8 +477,17 @@ impl Workspace {
     }
     pub(super) fn ssh_filter(&mut self) {
         if let Some(e) = &mut self.desk.ssh_route {
-            e.search = self.desk.edit[0].trim().to_owned();
-            e.filter(&self.book.entries);
+            if let SshRoute(A::Proxy(kind)) = self.desk.kind {
+                if let Err(error) = e.set_proxy(kind, &self.desk.edit) {
+                    self.desk.panel = Some(Panel::Editor);
+                    dialog(self.hwnd, &error, MB_ICONWARNING);
+                    return;
+                }
+                self.desk.clear_api_key();
+            } else {
+                e.search = self.desk.edit[0].trim().to_owned();
+                e.filter(&self.book.entries);
+            }
             self.desk.panel = Some(Panel::SshRoute);
         }
     }
@@ -302,7 +504,7 @@ impl Frame<'_> {
         self.bind(b, Surface);
         self.dialog_heading(
             rect(x + 24., y + 6., 470., 46.),
-            tr!("Вход по SSH и шлюз"),
+            tr!("Прокси и вход SSH"),
             "key",
         );
         self.small(rect(x + 79., y + 46., 440., 25.), &e.target.endpoint());
@@ -326,27 +528,38 @@ impl Frame<'_> {
             }
         };
         self.small(rect(x + 23., y + 130., 506., 25.), note);
-        self.text(
-            rect(x + 24., y + 169., 320., 30.),
-            tr!("Промежуточный сервер · ProxyJump"),
-        );
-        self.text_button(
-            rect(x + 385., y + 165., 145., 38.),
+        for (i, kind) in [ProxyKind::Socks5, ProxyKind::Http].into_iter().enumerate() {
+            self.button(
+                rect(x + 20. + 176. * i as f32, y + 162., 168., 36.),
+                SshRoute(A::Proxy(kind)),
+                kind.label(),
+                "",
+                e.options.proxy.as_ref().is_some_and(|p| p.kind == kind),
+            );
+        }
+        self.button(
+            rect(x + 372., y + 162., 160., 36.),
             SshRoute(A::Direct),
             tr!("Напрямую"),
-            "sync",
+            "",
+            e.options.direct(),
         );
         let via = match &e.gateway {
-            Some(p) => p.endpoint(),
+            Some(p) => format!("ProxyJump · {}", p.endpoint()),
             None if e.options.gateway.is_some() => tr!("Шлюз не найден").into(),
-            None => tr!("Прямое соединение").into(),
+            None => e
+                .options
+                .proxy
+                .as_ref()
+                .map(|p| format!("{} · {}", p.kind.label(), p.address()))
+                .unwrap_or_else(|| tr!("Прямое соединение").into()),
         };
         c.label(rect(x + 24., y + 202., 504., 25.), &via, Font::Heavy, p.fg);
         self.button(
             rect(x + 20., y + 239., 512., 40.),
             SshRoute(A::Find),
             if e.search.is_empty() {
-                tr!("Найти шлюз в списке серверов")
+                tr!("ProxyJump · Найти SSH-шлюз")
             } else {
                 &e.search
             },
@@ -411,5 +624,107 @@ impl Frame<'_> {
             "check",
             true,
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn provider_paste_preserves_colons_in_secrets() {
+        assert_eq!(
+            split_paste("my.host:1080:user:one:two"),
+            Some(("my.host:1080", "user", "one:two"))
+        );
+        assert_eq!(
+            split_paste("[::1]:8080:test:abc"),
+            Some(("[::1]:8080", "test", "abc"))
+        );
+        assert_eq!(split_paste("[::1]:8080"), None);
+    }
+
+    #[test]
+    fn proxy_credentials_are_bound_to_a_route_and_removed_on_direct() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("route.json");
+        let target = Profile {
+            name: "Test".into(),
+            group: String::new(),
+            badge: Default::default(),
+            host: "ssh.invalid".into(),
+            user: "fixture".into(),
+            port: 22,
+        };
+        let mut e = Editor {
+            target,
+            initial: Options::default(),
+            pending: None,
+            options: Options::default(),
+            gateway: None,
+            search: String::new(),
+            matches: vec![],
+            page: 0,
+        };
+        let kind = ProxyKind::Socks5;
+        let mut fields = [
+            "proxy.invalid:1080".into(),
+            "demo-user".into(),
+            "demo-secret".into(),
+        ];
+        e.set_proxy(kind, &fields).unwrap();
+        let key = e.options.credential_key(&e.target).unwrap();
+        let blocked = dir.path().join("not-a-directory");
+        fs::write(&blocked, b"fixture").unwrap();
+        assert!(
+            auth::proxy::commit(&blocked, None, Some(&key), Some("fake"), |_| Err(
+                std::io::Error::other("no write")
+            ))
+            .is_err()
+        );
+        assert!(auth::proxy::load(&key).is_err());
+        e.persist(&path).unwrap();
+        let raw = fs::read_to_string(&path).unwrap();
+        assert!(!raw.contains("demo-user") && !raw.contains("demo-secret"));
+        e.initial = Options::from_path(&path).unwrap();
+        e.pending = None;
+        let mut expected = Proxy::parse(kind, &fields[0]).unwrap();
+        expected.set_credentials(&fields[1], &fields[2]).unwrap();
+        assert_eq!(
+            e.initial.connection_proxy(&e.target).unwrap(),
+            Some(expected)
+        );
+        fields[2].clear();
+        e.set_proxy(kind, &fields).unwrap();
+        assert!(e.set_proxy(ProxyKind::Http, &fields).is_err());
+        fields[0] = "changed.invalid:1080".into();
+        assert!(e.set_proxy(kind, &fields).is_err());
+        let mut changed = e.initial.clone();
+        changed.proxy = Some(Proxy::parse(kind, &fields[0]).unwrap());
+        assert!(changed.connection_proxy(&e.target).is_err());
+        e.clear_proxy();
+        e.persist(&path).unwrap();
+        assert!(auth::proxy::load(&key).is_err());
+        assert!(Options::from_path(&path).unwrap().direct());
+    }
+
+    #[test]
+    fn old_profiles_load_and_invalid_routes_never_default_to_direct() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("route.json");
+        fs::write(&path, br#"{"method":"Agent","gateway":null}"#).unwrap();
+        let mut opts = Options::from_path(&path).unwrap();
+        assert!(opts.direct());
+        opts.proxy = Some(Proxy::parse(ProxyKind::Http, "[::1]:3128").unwrap());
+        opts.write(&path).unwrap();
+        assert!(opts == Options::from_path(&path).unwrap());
+        opts.gateway = Some("other".into());
+        opts.write(&path).unwrap();
+        assert!(Options::from_path(&path).is_err());
+        fs::write(
+            &path,
+            br#"{"method":"Form","proxy":{"kind":"Http","host":"a","port":0}}"#,
+        )
+        .unwrap();
+        assert!(Options::from_path(&path).is_err());
     }
 }
