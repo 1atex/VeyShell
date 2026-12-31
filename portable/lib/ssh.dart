@@ -211,6 +211,14 @@ class SshSession {
         keepAliveInterval: const Duration(seconds: 30),
         authTimeout: _ioTimeout,
         identities: keys,
+        // Ask which methods are enabled before consuming the single-use
+        // password. A PAM-only server can reject password auth outright.
+        preferredAuthMethods: const [
+          SSHAuthMethod.none,
+          SSHAuthMethod.publicKey,
+          SSHAuthMethod.password,
+          SSHAuthMethod.keyboardInteractive,
+        ],
         onPasswordRequest: password == null ? null : takePassword,
         onUserInfoRequest: password == null
             ? null
