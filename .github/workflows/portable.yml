@@ -1,6 +1,14 @@
 name: VeyShell portable
 on:
   workflow_dispatch:
+    inputs:
+      ios_runner:
+        description: macOS host for building the iOS app and simulator
+        type: choice
+        default: macos-15-intel
+        options:
+          - macos-15-intel
+          - macos-26
   push:
     paths:
       - portable/**
@@ -22,7 +30,8 @@ jobs:
       matrix:
         include:
           - platform: ios
-            os: macos-15
+            # Keep device builds on the Intel queue when ARM capacity is scarce.
+            os: ${{ inputs.ios_runner || 'macos-15-intel' }}
           - platform: linux
             os: ubuntu-22.04
           - platform: android
@@ -83,6 +92,9 @@ jobs:
           mkdir Payload
           cp -R build/ios/iphoneos/Runner.app Payload/
           test -f Payload/Runner.app/Runner
+          lipo Payload/Runner.app/Runner -verify_arch arm64
+          version=$(awk '/^version:/{print $2}' pubspec.yaml | cut -d+ -f1)
+          test "$(plutil -extract CFBundleShortVersionString raw Payload/Runner.app/Info.plist)" = "$version"
           ditto -c -k --keepParent Payload dist/VeyShell-ios-unsigned.ipa
       - name: Start iPhone simulator while compiling
         if: matrix.platform == 'ios'

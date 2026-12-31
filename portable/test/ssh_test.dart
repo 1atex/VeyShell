@@ -5,6 +5,26 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:veyshell/ssh.dart';
 
 void main() {
+  test('only a single hidden password prompt can use a saved password', () {
+    bool accepts(String text, {bool echo = false, String hint = ''}) =>
+        isPasswordChallenge(
+          SSHUserInfoRequest('', hint, [SSHUserInfoPrompt(text, echo)]),
+          'alex',
+        );
+    expect(accepts('Password: '), isTrue);
+    expect(accepts('Password for alex@freebsd.test: '), isTrue);
+    expect(accepts('Password for other@freebsd.test: '), isFalse);
+    expect(accepts('Password: ', echo: true), isFalse);
+    expect(accepts('Password: ', hint: 'Use OTP'), isFalse);
+    expect(accepts('Verification code: '), isFalse);
+    expect(accepts('Password for alex@host:\nOTP:'), isFalse);
+    final multiple = SSHUserInfoRequest('', '', [
+      SSHUserInfoPrompt('Password:', false),
+      SSHUserInfoPrompt('PIN:', false),
+    ]);
+    expect(isPasswordChallenge(multiple, 'alex'), isFalse);
+  });
+
   test('TOFU never offers to silently replace a saved host key', () async {
     final pin =
         'SHA256:${base64.encode(List.filled(32, 1)).replaceAll('=', '')}';

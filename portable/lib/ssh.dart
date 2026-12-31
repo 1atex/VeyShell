@@ -128,6 +128,25 @@ Future<List<SSHKeyPair>> _decodeKeys(String pem, String phrase) async {
 
 const _ioTimeout = Duration(seconds: 30);
 
+/// Match only an unambiguous hidden password challenge. Some OpenPAM servers
+/// report their own hostname even when the user connected to an IP address.
+bool isPasswordChallenge(SSHUserInfoRequest request, String user) {
+  if (request.name.isNotEmpty ||
+      request.instruction.isNotEmpty ||
+      request.prompts.length != 1 ||
+      request.prompts.single.echo) {
+    return false;
+  }
+  final text = request.prompts.single.promptText.replaceAll(
+    RegExp(r'^[ \t]+|[ \t]+$'),
+    '',
+  );
+  if (text.toLowerCase() == 'password:') return true;
+  final prefix = 'Password for $user@';
+  return text.startsWith(prefix) &&
+      RegExp(r'^[A-Za-z0-9._-]+:$').hasMatch(text.substring(prefix.length));
+}
+
 /// One PTY and one lazy SFTP channel per SSH connection. Never reconnect
 /// automatically, especially when an operation may already have taken effect.
 class SshSession {
@@ -170,6 +189,13 @@ class SshSession {
       String? password = credentials.password.isEmpty
           ? null
           : credentials.password;
+      // Share a single use across password and keyboard-interactive methods.
+      String? takePassword() {
+        final value = password;
+        password = null;
+        return value;
+      }
+
       final client = _client = SSHClient(
         socket,
         username: host.user,
@@ -182,9 +208,17 @@ class SshSession {
           mac: [SSHMacType.hmacSha256Etm, SSHMacType.hmacSha512Etm],
         ),
         handshakeTimeout: const Duration(seconds: 90),
+        keepAliveInterval: const Duration(seconds: 30),
         authTimeout: _ioTimeout,
         identities: keys,
-        onPasswordRequest: password == null ? null : () => password,
+        onPasswordRequest: password == null ? null : takePassword,
+        onUserInfoRequest: password == null
+            ? null
+            : (request) {
+                if (!isPasswordChallenge(request, host.user)) return null;
+                final value = takePassword();
+                return value == null ? null : [value];
+              },
         onVerifyHostKey: (_, encoded) async {
           try {
             _checkOpen();

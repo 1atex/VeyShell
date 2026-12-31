@@ -32,8 +32,24 @@ async def main():
     auth_calls = []
 
     class Server(asyncssh.SSHServer):
-        def password_auth_supported(self):
+        interactive = False
+
+        def begin_auth(self, username):
+            self.interactive = username == 'pam'
             return True
+
+        def password_auth_supported(self):
+            return not self.interactive
+
+        def kbdint_auth_supported(self):
+            return self.interactive
+
+        def get_kbdint_challenge(self, username, lang, submethods):
+            return '', '', '', [('Password for pam@freebsd.test: ', False)]
+
+        def validate_kbdint_response(self, username, responses):
+            auth_calls.append('pam')
+            return username == 'pam' and list(responses) == [password]
 
         def validate_password(self, username, supplied):
             auth_calls.append('password')
@@ -78,7 +94,8 @@ async def main():
                 return code
             # One password success, one deliberate failure, and at least one
             # key check. Neither host key rejection may reach password auth.
-            if auth_calls.count('password') != 2 or 'key' not in auth_calls:
+            if (auth_calls.count('password') != 2 or auth_calls.count('pam') != 1
+                    or 'key' not in auth_calls):
                 raise RuntimeError('Unexpected SSH authentication sequence')
     return 0
 

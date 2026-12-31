@@ -21,7 +21,8 @@
   <a href="#sync-on-your-own-server">Self-hosted sync</a> ·
   <a href="#connect-codex-or-claude-code-over-mcp">MCP</a> ·
   <a href="#benchmarks">Benchmarks</a> ·
-  <a href="#build-from-source">Build</a>
+  <a href="#build-from-source">Build</a> ·
+  <a href="ROADMAP.md">Roadmap</a>
 </p>
 
 <picture>
@@ -129,11 +130,11 @@ VNC accepts a classic VNC password of up to 8 UTF-8 bytes. Leave it empty only f
 
 ## Sync on your own server
 
-Keep the server list on one device, use VeyShell sync, or run the [open-source vault](selfhost/) on your own Linux host. Windows 2.6.0 and the Linux, Android and iOS preview clients encrypt profiles before upload. Saved passwords and exportable SSH keys require a separate opt-in. Self-hosted vaults work without Google or a VeyShell account. [Individual device access](selfhost/README.md#revoke-one-device) lets the owner revoke one pairing code and rotate the vault encryption key while keeping the other devices connected.
+Keep the server list on one device, use VeyShell sync, or run the [open-source vault](selfhost/) on your own Linux host. The Windows client and the Linux, Android and iOS preview clients encrypt profiles before upload. Saved passwords and exportable SSH keys require a separate opt-in. Self-hosted vaults work without Google or a VeyShell account. [Individual device access](selfhost/README.md#revoke-one-device) lets the owner revoke one pairing code and rotate the vault encryption key while keeping the other devices connected.
 
 Start with the [English deployment guide](selfhost/README.md) or [инструкция на русском](selfhost/README.ru.md). Both cover the data visible to the operator, pairing, backups and recovery.
 
-**Preview clients.** [Download Windows 2.6.0 and the Linux, Android and iOS previews](https://github.com/1atex/VeyShell/releases/tag/v2.6.0). Linux users can choose a Debian package or tarball. The Android preview uses a temporary test signature. The iOS IPA needs Apple signing. Back up local profiles before replacing a preview build.
+**Preview clients.** [Download The Windows client and the Linux, Android and iOS previews](https://github.com/1atex/VeyShell/releases/tag/v2.6.0). Linux users can choose a Debian package or tarball. The Android preview uses a temporary test signature. The iOS IPA needs Apple signing. Back up local profiles before replacing a preview build.
 
 **Device access.** Every device code grants read and write access to the entire synced book. Revoking a code blocks future sync for all its copies. It cannot remove data already downloaded or disconnect existing SSH sessions. Keep the owner key offline and refresh any Google recovery backup after switching to device access.
 

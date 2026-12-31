@@ -18,12 +18,12 @@ void main() {
       final port = int.parse(env['VEY_FIXTURE_PORT']!);
       final wrongPin =
           'SHA256:${base64.encode(List.filled(32, 0)).replaceAll('=', '')}';
-      Host host(String? fingerprint) => Host(
+      Host host(String? fingerprint, {String user = 'fixture'}) => Host(
         id: 'fixture',
         name: 'Loopback',
         host: '127.0.0.1',
         port: port,
-        user: 'fixture',
+        user: user,
         group: '',
         fingerprint: fingerprint,
       );
@@ -51,6 +51,15 @@ void main() {
         ),
         throwsA(SshFailure.auth),
       );
+      final interactive = SshSession();
+      addTearDown(interactive.close);
+      await interactive.connect(
+        host(pin, user: 'pam'),
+        password,
+        confirmHostKey: unexpected,
+      );
+      expect(interactive.connected, isTrue);
+      interactive.close();
       final session = SshSession();
       addTearDown(session.close);
       final remoteVault = Remote();
