@@ -77,7 +77,9 @@ In **Terminal settings**, select **VGA** for a dark blue background in Midnight 
 
 ## Server monitoring
 
-Check the load on a host, find the busiest processes and inspect containers, services and logs in the same SSH session.
+Open **Overview** in a Linux or FreeBSD SSH session. Check load, memory, swap, disk and network activity, then find the busiest processes. CPU utilization and transfer rates appear after the second sample.
+
+On **FreeBSD**, search processes by owner, inspect running jails, manage enabled rc.d services and follow `/var/log/messages` or `/var/log/auth.log`. Service changes require confirmation and run with your SSH account's permissions. The interactive monitor needs no agent. The optional 24/7 collector and Telegram alerts require Linux with systemd.
 
 <picture>
   <source media="(prefers-reduced-motion: reduce)" srcset="assets/monitor.png">

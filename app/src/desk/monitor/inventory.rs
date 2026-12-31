@@ -8,6 +8,12 @@ pub(super) trait Row {
     fn display_state(&self) -> &str;
     fn running(&self) -> bool;
     fn fault(&self) -> bool;
+    fn extra_search(&self) -> &str {
+        ""
+    }
+    fn in_secondary_scope(&self) -> bool {
+        self.fault()
+    }
     fn breakdown(_rows: &[Self]) -> String
     where
         Self: Sized,
@@ -31,7 +37,13 @@ impl Row for Container {
     fn running(&self) -> bool {
         self.state == "running"
     }
+    fn extra_search(&self) -> &str {
+        &self.ports
+    }
     fn breakdown(rows: &[Self]) -> String {
+        if rows.first().is_some_and(Container::jail) {
+            return String::new();
+        }
         let count = |state: &str| rows.iter().filter(|c| c.state == state).count();
         let unhealthy = rows.iter().filter(|c| c.running() && c.fault()).count();
         tr!(format!(
@@ -52,7 +64,11 @@ impl Row for Unit {
         &self.name
     }
     fn name(&self) -> &str {
-        self.name.trim_end_matches(".service")
+        if self.load == "enabled" {
+            &self.name
+        } else {
+            self.name.trim_end_matches(".service")
+        }
     }
     fn description(&self) -> &str {
         &self.description
@@ -65,6 +81,13 @@ impl Row for Unit {
     }
     fn fault(&self) -> bool {
         self.active == "failed" || self.load == "error"
+    }
+    fn in_secondary_scope(&self) -> bool {
+        if self.load == "enabled" {
+            self.sub == "stopped"
+        } else {
+            self.fault()
+        }
     }
 }
 
@@ -139,13 +162,19 @@ impl<R: Row> List<R> {
         let q = self.query.to_lowercase();
         self.filtered.clear();
         for (i, r) in self.rows.iter().enumerate() {
-            if self.scope == 1 && !r.running() || self.scope == 2 && !r.fault() {
+            if self.scope == 1 && !r.running() || self.scope == 2 && !r.in_secondary_scope() {
                 continue;
             }
             if q.is_empty()
-                || [r.name(), r.description(), r.display_state(), r.key()]
-                    .iter()
-                    .any(|s| s.to_lowercase().contains(&q))
+                || [
+                    r.name(),
+                    r.description(),
+                    r.display_state(),
+                    r.key(),
+                    r.extra_search(),
+                ]
+                .iter()
+                .any(|s| s.to_lowercase().contains(&q))
             {
                 self.filtered.push(i);
             }
@@ -177,7 +206,7 @@ impl<R: Row> List<R> {
 }
 impl Monitor {
     fn usage(&self, item: &Container) -> Option<&Stats> {
-        if !item.running() {
+        if self.freebsd || item.jail() || !item.running() {
             return None;
         }
         self.stats.iter().find(|s| s.id == item.id)
@@ -187,18 +216,36 @@ impl Monitor {
             Docker => self
                 .docker
                 .selected()
-                .filter(|c| !c.kubernetes())
+                .filter(|c| !self.freebsd && !c.kubernetes() && !c.jail())
                 .map(|c| (Source::Docker(c.id.clone()), c.name.clone())),
-            Services => self
-                .units
-                .selected()
-                .map(|u| (Source::Service(u.name.clone()), u.name.clone())),
+            Services => {
+                let unit = self.units.selected()?;
+                let source = if self.freebsd {
+                    if unit.load != "enabled" || !matches!(unit.sub.as_str(), "running" | "stopped")
+                    {
+                        return None;
+                    }
+                    Source::Rc(unit.name.clone())
+                } else {
+                    Source::Service(unit.name.clone())
+                };
+                Some((source, unit.name.clone()))
+            }
             _ => None,
         }
     }
     pub(super) fn details(&self, page: Page) -> Option<String> {
         if page == Docker {
             let c = self.docker.selected()?;
+            if c.jail() {
+                return Some(format!(
+                    "FreeBSD jail · {}\n{}\nHostname   {}\nIP   {}",
+                    c.status,
+                    c.name,
+                    c.image,
+                    ports(c)
+                ));
+            }
             if c.kubernetes() {
                 return Some(format!("Kubernetes\n{}\n{}\n{}", c.name, c.image, c.status));
             }
@@ -246,12 +293,13 @@ impl Frame<'_> {
         let (x, y, w) = (b.x, b.y, b.w);
         let end = x + w;
         let docker = page == Docker;
+        let jails = docker && m.freebsd;
         let (query, scope) = if docker {
             (&m.docker.query, m.docker.scope)
         } else {
             (&m.units.query, m.units.scope)
         };
-        let space = if docker {
+        let space = if docker && !jails {
             if m.cluster {
                 79.
             } else if w >= 690. {
@@ -263,21 +311,33 @@ impl Frame<'_> {
             0.
         };
         self.filter(
-            rect(x, y, w - 314. - space, 40.),
+            rect(x, y, if jails { w } else { w - 314. - space }, 40.),
             query,
-            if docker {
+            if jails {
+                tr!("Поиск jail")
+            } else if docker {
                 tr!("Поиск контейнера")
             } else {
                 tr!("Поиск службы")
             },
         );
-        self.segments(
-            rect(end - 303. - space, y, 303., 40.),
-            &[tr!("Все"), tr!("Активны"), tr!("Сбои")],
-            scope,
-            |i| Watch(Op::Scope(i)),
-        );
-        if docker {
+        if !jails {
+            self.segments(
+                rect(end - 303. - space, y, 303., 40.),
+                &[
+                    tr!("Все"),
+                    tr!("Активны"),
+                    if m.freebsd {
+                        tr!("Остановлены")
+                    } else {
+                        tr!("Сбои")
+                    },
+                ],
+                scope,
+                |i| Watch(Op::Scope(i)),
+            );
+        }
+        if docker && !jails {
             self.button(
                 rect(end - 73., y, 73., 40.),
                 Watch(Op::Cluster),
@@ -305,11 +365,11 @@ impl Frame<'_> {
         let strip = b.h - table.h - 61.;
         c.fill(table, 22., p.card);
         if docker {
-            self.draw_rows(table, &m.docker, step, visible);
+            self.draw_rows(table, &m.docker, step, visible, jails);
         } else {
-            self.draw_rows(table, &m.units, step, visible);
+            self.draw_rows(table, &m.units, step, visible, false);
         }
-        if docker && let Some(item) = m.docker.selected().filter(|c| c.kubernetes()) {
+        if docker && let Some(item) = m.docker.selected().filter(|c| c.kubernetes() || c.jail()) {
             let top = y + b.h - strip;
             c.fill(rect(x, top, w, strip), 22., p.warm);
             c.label(
@@ -320,10 +380,17 @@ impl Frame<'_> {
             );
             self.ib(end - 52., top + 7., Watch(Op::Details), "more_horiz");
             self.text(rect(x + 18., top + 47., w - 36., 25.), &item.image);
-            self.text(rect(x + 18., top + 78., w - 36., 25.), &item.status);
+            let status = if item.jail() {
+                format!("{}   ·   IP   {}", item.status, ports(item))
+            } else {
+                item.status.clone()
+            };
+            self.text(rect(x + 18., top + 78., w - 36., 25.), &status);
             self.small(
                 rect(x + 18., top + 108., w - 36., 30.),
-                if m.cluster {
+                if item.jail() {
+                    tr!("FreeBSD jails · только чтение")
+                } else if m.cluster {
                     tr!("Kubernetes · текущий контекст kubectl · только чтение")
                 } else {
                     tr!("Kubernetes · локальный узел · только чтение")
@@ -331,13 +398,21 @@ impl Frame<'_> {
             );
             return;
         }
-        let Some((source, name)) = m.selected(page) else {
-            return;
+        let selected = m.selected(page);
+        let name = match &selected {
+            Some((_, name)) => name,
+            None if m.freebsd && !docker => {
+                let Some(item) = m.units.selected() else {
+                    return;
+                };
+                &item.name
+            }
+            None => return,
         };
         let top = y + b.h - strip;
         let r = rect(x, top, w, strip);
         c.fill(r, 22., p.warm);
-        let (active, description, extra) = if let Source::Docker(id) = source {
+        let (active, description, extra) = if let Some((Source::Docker(id), _)) = &selected {
             let item = m.docker.selected().unwrap();
             let usage = m.usage(item).map_or_else(
                 || format!("{}   ·   {}", &id[..12], item.image),
@@ -355,18 +430,19 @@ impl Frame<'_> {
             )
         } else {
             let item = m.units.selected().unwrap();
-            (
-                item.running(),
+            let description = if m.freebsd {
+                format!("{}   ·   {}", item.sub, item.description)
+            } else {
                 format!(
                     "{}   ·   {}   ·   {}",
                     item.active, item.sub, item.description
-                ),
-                None,
-            )
+                )
+            };
+            (item.running(), description, None)
         };
         c.label(
             rect(x + 18., top + 10., w - 96., 32.),
-            &name,
+            name,
             Font::Title,
             p.ink,
         );
@@ -381,14 +457,23 @@ impl Frame<'_> {
             );
         }
         let y = top + strip - 53.;
+        let system_log = m.freebsd && w >= 530.;
         self.button(
-            rect(x + 14., y, 118., 40.),
-            Watch(Op::InspectLogs),
-            tr!("Логи"),
+            rect(x + 14., y, if system_log { 190. } else { 118. }, 40.),
+            Watch(if m.freebsd {
+                Op::ShowLogs
+            } else {
+                Op::InspectLogs
+            }),
+            if system_log {
+                tr!("Системный журнал")
+            } else {
+                tr!("Логи")
+            },
             "article",
             true,
         );
-        if !m.pending {
+        if !m.pending && selected.is_some() {
             self.button(
                 rect(end - 311., y, 151., 40.),
                 Watch(Op::Change(Action::Restart)),
@@ -413,7 +498,7 @@ impl Frame<'_> {
             );
         }
     }
-    fn draw_rows<R: Row>(&self, b: Rect, list: &List<R>, step: f32, visible: usize) {
+    fn draw_rows<R: Row>(&self, b: Rect, list: &List<R>, step: f32, visible: usize, jails: bool) {
         let count = list.filtered.len();
         let (p, c) = (&self.p, self.c);
         let (x, y, w) = (b.x, b.y, b.w);
@@ -438,7 +523,9 @@ impl Frame<'_> {
             rect(x + 20., y + 4., w * 0.35, 35.),
             &tr!(format!(
                 "{}   ·   {}–{} из {count}",
-                if self.d.page == Docker {
+                if jails {
+                    "Jail"
+                } else if self.d.page == Docker {
                     "Контейнер"
                 } else {
                     "Служба"
@@ -449,13 +536,22 @@ impl Frame<'_> {
         );
         self.small(
             rect(mid, y + 4., w * 0.32, 35.),
-            if self.d.page == Docker {
+            if jails {
+                "Hostname"
+            } else if self.d.page == Docker {
                 tr!("Образ")
             } else {
                 tr!("Описание")
             },
         );
-        self.small(rect(state, y + 4., w * 0.18, 35.), tr!("Состояние"));
+        self.small(
+            rect(state, y + 4., w * 0.18, 35.),
+            if jails {
+                "JID"
+            } else {
+                tr!("Состояние")
+            },
+        );
         if from > 0 {
             self.ib(
                 end - 84.,
@@ -520,6 +616,52 @@ impl Frame<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn freebsd_rc_unknown_status_has_details_but_no_action_target() {
+        let mut m = Monitor {
+            freebsd: true,
+            ..Default::default()
+        };
+        let units = veyra_ssh::monitor::services::parse_freebsd_services(
+            "/etc/rc.d/cleanvar\tunknown\n/etc/rc.d/syslogd\trunning\n/etc/rc.d/cron\tstopped\n",
+        )
+        .unwrap();
+        m.units.update(Ok(units));
+        assert!(m.selected(Services).is_none());
+        assert!(m.details(Services).unwrap().contains("/etc/rc.d/cleanvar"));
+        m.units.action(Op::Scope(1), 5);
+        assert_eq!(
+            m.selected(Services).unwrap().0,
+            Source::Rc("syslogd".into())
+        );
+        m.units.action(Op::Scope(2), 5);
+        assert_eq!(m.selected(Services).unwrap().0, Source::Rc("cron".into()));
+        assert_eq!(m.units.filtered.len(), 1);
+        assert_eq!(m.units.candidates().count(), 0);
+    }
+
+    #[test]
+    fn jail_details_and_ip_search_do_not_enable_docker_actions() {
+        let mut m = Monitor {
+            freebsd: true,
+            ..Default::default()
+        };
+        m.docker.update(Ok(vec![Container {
+            id: "jail:1".into(),
+            name: "demo".into(),
+            image: "demo.test".into(),
+            state: "running".into(),
+            status: "JID 1".into(),
+            ports: "192.0.2.1".into(),
+        }]));
+        m.docker.query = "192.0.2".into();
+        m.docker.reset();
+        assert!(m.selected(Docker).is_none());
+        let details = m.details(Docker).unwrap();
+        assert!(details.contains("demo.test") && details.contains("192.0.2.1"));
+        let summary = m.docker.summary("Jails").unwrap().message;
+        assert!(!summary.contains("demo") && !summary.contains("unhealthy"));
+    }
     #[test]
     fn failed_refresh_and_stopped_containers_hide_stale_usage() {
         use veyra_ssh::monitor::services::{parse_docker, parse_stats};

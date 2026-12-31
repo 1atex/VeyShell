@@ -53,6 +53,19 @@ impl Default for Log {
     }
 }
 impl Log {
+    pub(super) fn platform(&mut self, freebsd: bool) {
+        // An in-flight Journal query is already routed by the SSH worker.
+        // Retain its generation and don't implicitly start a new stream.
+        if freebsd && self.source == Source::Journal {
+            self.source = Source::Messages;
+            self.name = "/var/log/messages".into();
+            self.level = 0;
+        } else if !freebsd && matches!(self.source, Source::Messages | Source::Auth) {
+            self.source = Source::Journal;
+            self.name = tr!("Журнал системы").into();
+            self.level = 0;
+        }
+    }
     pub fn select(&mut self, source: Source, name: String) {
         self.source = source;
         self.name = name;
@@ -121,6 +134,9 @@ impl Log {
         }
         let source = match self.source {
             Source::Journal => tr!("журнал системы"),
+            Source::Messages => "messages",
+            Source::Auth => "auth.log",
+            Source::Rc(_) => tr!("служба rc.d"),
             Source::Service(_) => tr!("служба systemd"),
             Source::Docker(_) => tr!("контейнер Docker"),
         };
@@ -165,7 +181,7 @@ impl Log {
                     self.start(true)
                 }
             }
-            Op::Level if !matches!(self.source, Source::Docker(_)) => {
+            Op::Level if matches!(self.source, Source::Journal | Source::Service(_)) => {
                 self.level = (self.level + 1) % PRIORITIES.len();
                 self.start(follow);
             }
@@ -235,11 +251,23 @@ impl Frame<'_> {
         self.button(
             rect(end - 429., y, 139., 40.),
             Watch(Op::Journal),
-            tr!("Системный"),
+            if matches!(log.source, Source::Messages | Source::Auth) {
+                "messages"
+            } else {
+                tr!("Системный")
+            },
             "article",
-            false,
+            log.source == Source::Messages,
         );
-        if matches!(log.source, Source::Docker(_)) {
+        if matches!(log.source, Source::Messages | Source::Auth) {
+            self.button(
+                rect(end - 283., y, 145., 40.),
+                Watch(Op::Auth),
+                "auth.log",
+                "lock",
+                log.source == Source::Auth,
+            );
+        } else if matches!(log.source, Source::Docker(_)) {
             self.button(
                 rect(end - 283., y, 145., 40.),
                 Go(Docker),
@@ -426,6 +454,21 @@ mod tests {
         assert!(s.message.contains("строк с ошибкой 0, с предупреждением 1"));
         log.start(false);
         assert!(log.summary().is_none());
+    }
+    #[test]
+    fn bsd_detection_preserves_in_flight_generation_without_starting_logs() {
+        let mut log = Log::default();
+        log.platform(true);
+        assert!(log.query.is_none());
+        assert_eq!(log.source, Source::Messages);
+        log.platform(false);
+        log.select(Source::Journal, String::new());
+        let id = log.query.as_ref().unwrap().id;
+        log.platform(true);
+        assert!(log.current(id));
+        log.select(Source::Auth, "/var/log/auth.log".into());
+        assert!(!log.current(id));
+        assert!(log.query.as_ref().unwrap().priority.is_none());
     }
     #[test]
     fn bounded_buffer_and_generation() {

@@ -1,8 +1,8 @@
 use super::{
     Reply, Ssh, fetch,
-    services::{Container, DOCKER, MAX_ROWS, parse_docker},
+    services::{Container, DOCKER, MAX_ROWS, clean, parse_docker},
 };
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use veyra_i18n::tr;
 
 // No kubeconfig or remote API for automatic discovery. Keep CRI labels,
@@ -45,6 +45,54 @@ impl Container {
     pub fn kubernetes(&self) -> bool {
         self.id.starts_with("k8s:")
     }
+
+    pub fn jail(&self) -> bool {
+        self.id.starts_with("jail:")
+    }
+}
+
+// jls -n preserves empty address fields (for example VNET jails). Ask only
+// for the properties we display, omitting filesystem paths and permissions.
+pub(super) const JAILS: &str =
+    "exec /usr/bin/env LC_ALL=C /usr/sbin/jls -n jid name ip4.addr ip6.addr host.hostname";
+
+pub(super) fn jails(raw: &str) -> Result<Vec<Container>> {
+    let bad = tr!("Неизвестный формат списка jails");
+    raw.lines()
+        .filter(|s| !s.trim().is_empty())
+        .take(MAX_ROWS)
+        .map(|line| {
+            let mut fields = line.split_ascii_whitespace();
+            let mut field = |key: &str| {
+                let value = fields
+                    .next()
+                    .and_then(|s| s.strip_prefix(key))
+                    .context(bad)?;
+                Ok::<_, anyhow::Error>(if value == "\"\"" { "" } else { value })
+            };
+            let jid = field("jid=")?
+                .parse::<std::num::NonZeroU32>()
+                .context(bad)?;
+            let name = field("name=")?;
+            let ip4 = field("ip4.addr=")?;
+            let ip6 = field("ip6.addr=")?;
+            let hostname = field("host.hostname=")?;
+            ensure!(!name.is_empty() && fields.next().is_none(), bad);
+            let addresses = [ip4, ip6]
+                .into_iter()
+                .filter(|s| !s.is_empty())
+                .collect::<Vec<_>>()
+                .join(", ");
+            Ok(Container {
+                id: format!("jail:{jid}"),
+                name: clean(name, 256),
+                image: clean(hostname, 256),
+                state: "running".into(),
+                status: format!("JID {jid}"),
+                ports: clean(&addresses, 256),
+            })
+        })
+        .collect()
 }
 
 pub(super) fn kube(raw: &str) -> Result<Vec<Container>> {
@@ -131,6 +179,28 @@ pub(super) fn ports(raw: &str) -> Result<Vec<(u16, u64, u64)>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn jls_inventory_is_read_only_and_preserves_empty_addresses() {
+        use super::super::services::{Action, Source, control, logs};
+        let rows = jails(
+            "jid=5 name=team.web ip4.addr=192.0.2.1,192.0.2.2 ip6.addr=2001:db8::1 host.hostname=web.example\n\
+             jid=17 name=vnet ip4.addr= ip6.addr= host.hostname=\"\"\n",
+        ).unwrap();
+        assert!(rows[0].jail() && !rows[0].kubernetes());
+        assert_eq!(rows[0].id, "jail:5");
+        assert_eq!(rows[0].name, "team.web");
+        assert_eq!(rows[0].image, "web.example");
+        assert_eq!(rows[0].ports, "192.0.2.1,192.0.2.2, 2001:db8::1");
+        assert_eq!(rows[1].status, "JID 17");
+        assert!(rows[1].ports.is_empty());
+        assert!(rows[1].image.is_empty());
+        let target = Source::Docker(rows[0].id.clone());
+        assert!(control(&target, Action::Restart).is_err());
+        assert!(logs(&target, true, None).is_err());
+        assert!(jails("").unwrap().is_empty());
+        assert!(jails("jid=1 name=a").is_err());
+        assert!(jails("jid=0 name=a ip4.addr= ip6.addr= host.hostname=x").is_err());
+    }
     #[test]
     fn only_docker_ids_allow_changes() {
         let c=kube("prod\tapi-1\tapi\timage:v1\tCrashLoopBackOff\t4\nlocal\tcache-0\tredis\tx\tCONTAINER_RUNNING\t0").unwrap();

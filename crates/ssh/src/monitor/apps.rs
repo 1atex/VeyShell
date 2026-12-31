@@ -71,12 +71,12 @@ fn parse(checks: Checks, raw: &str) -> Sample {
 
 async fn sample(ssh: &Ssh, checks: Checks) -> Sample {
     let script = format!(
-        "sh -s <<'VEYRA_APPS'\n{}\nveyra_apps {} {}\nVEYRA_APPS\n",
+        "{}\nveyra_apps {} {}\n",
         include_str!("apps.sh").replace('\r', ""),
         checks.port,
         u8::from(checks.job)
     );
-    match exec_limit(ssh, &script, 5, 1024, None).await {
+    match exec_limit(ssh, "exec /bin/sh -s", 5, 1024, Some(script.as_bytes())).await {
         Ok(raw) => parse(checks, &raw),
         Err(_) => Sample::default(),
     }

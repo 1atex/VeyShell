@@ -3,6 +3,9 @@ use serde::Deserialize;
 use std::fmt::Write;
 use veyra_i18n::tr;
 
+mod freebsd;
+pub use freebsd::{FREEBSD_SERVICES, parse_freebsd_services};
+
 pub const MAX_ROWS: usize = 512;
 
 pub(super) const SOCKET_ENV: &str = "env -u DOCKER_CONTEXT -u DOCKER_TLS_VERIFY -u DOCKER_TLS -u DOCKER_CERT_PATH DOCKER_HOST=unix:///var/run/docker.sock LC_ALL=C";
@@ -56,6 +59,9 @@ pub enum Source {
     Journal,
     Docker(String),
     Service(String),
+    Rc(String),
+    Messages,
+    Auth,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -108,7 +114,13 @@ pub fn control(source: &Source, action: Action) -> Result<String> {
         Action::Restart => "restart",
     };
     Ok(match source {
-        Source::Journal => tr!(bail!("Выберите контейнер или службу")),
+        Source::Journal | Source::Messages | Source::Auth => {
+            tr!(bail!("Выберите контейнер или службу"))
+        }
+        Source::Rc(name) => format!(
+            "exec /usr/bin/env PATH=/sbin:/bin:/usr/sbin:/usr/bin LC_ALL=C /usr/sbin/service '{}' {command}",
+            freebsd::rc_name(name)?
+        ),
         Source::Docker(id) => format!("exec {SOCKET_ENV} docker {command} {}", docker_id(id)?),
         Source::Service(name) => format!(
             "exec env LC_ALL=C systemctl {command} --no-ask-password --no-pager -- '{}'",
@@ -120,6 +132,28 @@ pub fn control(source: &Source, action: Action) -> Result<String> {
 pub fn logs(source: &Source, follow: bool, priority: Option<u8>) -> Result<String> {
     let timeout = if follow { "timeout -k 3s 600s " } else { "" };
     let mut cmd = match source {
+        Source::Rc(_) => tr!(bail!("Выберите системный журнал или журнал авторизации")),
+        Source::Messages | Source::Auth => {
+            tr!(ensure!(
+                priority.is_none(),
+                "Приоритет доступен для журнала systemd"
+            ));
+            let file = if matches!(source, Source::Auth) {
+                "/var/log/auth.log"
+            } else {
+                "/var/log/messages"
+            };
+            // FreeBSD tail -F retries missing files. Verify readability before
+            // following so a denied auth.log reports an error immediately.
+            let tail = if follow {
+                "/usr/bin/timeout -k 3 600 /usr/bin/tail -F -n 200"
+            } else {
+                "/usr/bin/tail -n 200"
+            };
+            return Ok(format!(
+                "exec /bin/sh -c 'export LC_ALL=C; : < {file} && exec {tail} {file}'"
+            ));
+        }
         Source::Docker(id) => {
             tr!(ensure!(
                 priority.is_none(),

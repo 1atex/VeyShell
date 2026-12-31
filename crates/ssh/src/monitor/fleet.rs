@@ -1,5 +1,5 @@
 //! One-shot, read-only collection. No terminal, shell profile, or enrollment.
-use super::{Events, Ssh, collector, fetch, metrics, mpsc, sleep, timeout};
+use super::{Events, Platform, Ssh, collector, metrics, mpsc, read_metrics, sleep, timeout};
 use crate::{Login, Method, authentication, connection, sftp::publish::pin};
 use std::{
     sync::{
@@ -21,13 +21,15 @@ pub struct Snapshot {
     pub history: Option<Result<Vec<collector::Reading>, ()>>,
 }
 
-async fn read(ssh: &Ssh, since: Option<u64>) -> Reply {
-    let metric = || fetch(ssh, metrics::METRICS, metrics::parse_metrics);
-    let previous = metric().await.map_err(|_| tr!("Нет метрик Linux"))?;
+async fn read(ssh: &Ssh, since: Option<u64>, os: &Platform<'_>) -> Reply {
+    let metric = || read_metrics(ssh, os);
+    let previous = metric().await.map_err(|_| tr!("Нет данных мониторинга"))?;
     sleep(SECOND).await;
     let current = metric().await.map_err(|_| tr!("Нет второго замера"))?;
     let taken = SystemTime::now();
-    let history = if let Some(ms) = since {
+    let history = if let Some(ms) = since
+        && os.bsd.get() == Some(&false)
+    {
         let sync = collector::run(ssh, collector::Action::Sync(ms), None);
         Some(match timeout(SECOND * 7, sync).await {
             Ok(Ok(snapshot)) => Ok(snapshot.rows),
@@ -58,12 +60,15 @@ pub(super) fn pair() -> (Link, Queue) {
     (Link(tx), Queue(rx))
 }
 impl Queue {
-    pub(crate) async fn run(mut self, ssh: &Ssh) {
+    pub(crate) async fn run(self, ssh: &Ssh) {
+        self.run_with_platform(ssh, &Platform::new(None)).await;
+    }
+    pub(super) async fn run_with_platform(mut self, ssh: &Ssh, os: &Platform<'_>) {
         while let Some(mut req) = self.0.recv().await {
             tokio::select! {
                 biased;
                 _ = req.reply.closed() => {},
-                value = read(ssh, req.since) => {let _ = req.reply.send(value);}
+                value = read(ssh, req.since,os) => {let _ = req.reply.send(value);}
             }
         }
     }
@@ -96,7 +101,7 @@ async fn temporary(mut login: Login, since: Option<u64>) -> Reply {
         .await
         .map_err(|_| tr!("Ошибка входа по SSH"))?;
     drop(login);
-    let result = read(&conn.ssh, since).await;
+    let result = read(&conn.ssh, since, &Platform::new(None)).await;
     let _ = timeout(
         SECOND,
         conn.ssh

@@ -33,6 +33,7 @@ pub enum Op {
     ShowLogs,
     InspectLogs,
     Journal,
+    Auth,
     Follow,
     Level,
     Tail,
@@ -43,6 +44,7 @@ const SECONDS: [u64; 4] = [5, 10, 30, 2];
 
 #[derive(Default)]
 pub struct Monitor {
+    pub(super) freebsd: bool,
     pub(super) collector: journal::Collector,
     pub(crate) history: Option<journal::Source>,
     pub(super) detector: journal::Detector,
@@ -87,6 +89,9 @@ impl Monitor {
     }
 
     pub(super) fn probes(&self) -> Vec<veyra_ssh::monitor::evidence::Probe> {
+        if self.freebsd {
+            return vec![];
+        }
         use crate::assistant::MAX_CANDIDATES;
         use veyra_ssh::monitor::evidence::Probe;
         let mut rows = self.docker.candidates().collect::<Vec<_>>();
@@ -120,8 +125,16 @@ impl Monitor {
         };
         for (i, page, source) in [
             (0, Overview, tr!("Метрики")),
-            (1, Docker, tr!("Контейнеры")),
-            (2, Services, "systemd"),
+            (
+                1,
+                Docker,
+                if self.freebsd {
+                    "Jails"
+                } else {
+                    tr!("Контейнеры")
+                },
+            ),
+            (2, Services, if self.freebsd { "rc.d" } else { "systemd" }),
         ] {
             if !included[i] {
                 continue;
@@ -154,8 +167,13 @@ impl Monitor {
             } else {
                 None
             },
-            self.docker.summary(tr!("Контейнеры")),
-            self.units.summary("systemd"),
+            self.docker.summary(if self.freebsd {
+                "Jails"
+            } else {
+                tr!("Контейнеры")
+            }),
+            self.units
+                .summary(if self.freebsd { "rc.d" } else { "systemd" }),
             self.log.summary(),
         ]
     }
@@ -279,6 +297,16 @@ impl Workspace {
         let t = &mut self.tabs[i];
         let m = &mut t.monitor;
         match update {
+            Update::FreeBsd(bsd) => {
+                if bsd != m.freebsd {
+                    m.freebsd = bsd;
+                    m.cluster = false;
+                    m.docker = Default::default();
+                    m.units = Default::default();
+                    m.stats.clear();
+                    m.log.platform(bsd);
+                }
+            }
             Update::Apps(checks, sample) => self.app_update(i, checks, sample),
             Update::Collector(reply) => self.collector_update(i, reply),
             Update::Diagnosed(id) => {
@@ -375,7 +403,7 @@ impl Workspace {
                         m.stats.retain(|row| row.id != id);
                         id.chars().take(12).collect()
                     }
-                    Source::Service(name) => name,
+                    Source::Service(name) | Source::Rc(name) => name,
                     _ => return,
                 };
                 m.notice = match result {
@@ -420,7 +448,7 @@ impl Workspace {
                     d.info(tr!("Канал мониторинга занят. Повторите позже."));
                 }
             }
-            Op::Cluster if page == Docker => {
+            Op::Cluster if page == Docker && !m.freebsd => {
                 if m.cluster
                     || crate::toolbox::approve(
                         self.hwnd,
@@ -469,11 +497,22 @@ impl Workspace {
             }
             Op::ShowLogs | Op::Journal => {
                 d.go(Logs);
-                m.log.select(Source::Journal, tr!("Журнал системы").into());
+                if m.freebsd {
+                    m.log.select(Source::Messages, "/var/log/messages".into());
+                } else {
+                    m.log.select(Source::Journal, tr!("Журнал системы").into());
+                }
+            }
+            Op::Auth if m.freebsd && page == Logs => {
+                m.log.select(Source::Auth, "/var/log/auth.log".into());
             }
             Op::InspectLogs => {
                 if let Some((source, name)) = m.selected(page) {
-                    m.log.select(source, name);
+                    if m.freebsd {
+                        m.log.select(Source::Messages, "/var/log/messages".into());
+                    } else {
+                        m.log.select(source, name);
+                    }
                     d.go(Logs);
                 }
             }
@@ -520,6 +559,9 @@ impl Workspace {
                     }
                     Request::Change(source, action)
                 } else {
+                    if m.freebsd {
+                        return;
+                    }
                     Request::Stats
                 };
                 m.notice_view = Monitor::view(page);
@@ -575,10 +617,18 @@ impl Frame<'_> {
         c.shape(icon, 3, 3, 1., p.fg);
         self.session_mark(icon, "space_dashboard", 25.);
         let projects = w > 940.;
-        let setup_w = if w > 690. { 165. } else { 72. };
+        let setup_w = if m.freebsd {
+            0.
+        } else if w > 690. {
+            165.
+        } else {
+            72.
+        };
         let width = 326. + setup_w + if projects { 122. } else { 0. };
         let title = if page == History {
             tr!("История")
+        } else if m.freebsd {
+            "FreeBSD"
         } else {
             tr!("Мониторинг")
         };
@@ -615,13 +665,15 @@ impl Frame<'_> {
             );
         }
         let top = y + 9.;
-        self.button(
-            rect(end - 319. - setup_w, top, setup_w - 6., 39.),
-            Journal(journal::Command::Setup),
-            if w > 690. { "24/7 · Telegram" } else { "24/7" },
-            "",
-            false,
-        );
+        if !m.freebsd {
+            self.button(
+                rect(end - 319. - setup_w, top, setup_w - 6., 39.),
+                Journal(journal::Command::Setup),
+                if w > 690. { "24/7 · Telegram" } else { "24/7" },
+                "",
+                false,
+            );
+        }
         if projects {
             self.button(
                 rect(end - 441. - setup_w, top, 115., 39.),
@@ -674,8 +726,16 @@ impl Frame<'_> {
             &[
                 tr!("Обзор"),
                 tr!("Процессы"),
-                tr!("Контейнеры"),
-                tr!("Службы"),
+                if m.freebsd {
+                    "Jails"
+                } else {
+                    tr!("Контейнеры")
+                },
+                if m.freebsd {
+                    "rc.d"
+                } else {
+                    tr!("Службы")
+                },
                 tr!("Логи"),
                 tr!("История"),
             ],

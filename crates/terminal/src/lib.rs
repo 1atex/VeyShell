@@ -133,11 +133,10 @@ impl Terminal {
             state.term.columns().min(7281) as u16,
             state.term.screen_lines().min(3120) as u16,
         ));
+        let parser = state.parser.get_or_insert_with(Processor::new);
         state
-            .parser
-            .get_or_insert_with(Processor::new)
-            .advance(&mut state.term, bytes);
-        state.output.feed(bytes);
+            .output
+            .feed(bytes, |chunk| parser.advance(&mut state.term, chunk));
         state.replies.0.take()
     }
 
@@ -310,6 +309,58 @@ pub use color::{ANSI, BACKGROUND, VGA, set_ansi_palette};
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn screen(t: &Terminal) -> String {
+        let mut text = String::new();
+        t.draw(|g| text.push(g.ch));
+        text
+    }
+
+    #[test]
+    fn midnight_commander_ctrl_o_restores_shell_on_every_toggle() {
+        // ncurses MC wraps the legacy xterm screen switch in DECSC/DECRC.
+        let mut t = Terminal::new(Size { cols: 40, rows: 4 });
+        t.feed(b"oldest\r\none\r\ntwo\r\nthree\r\n$ mc");
+        for line in [b"first".as_slice(), b"second"] {
+            let before = screen(&t);
+            let history = t.history();
+            let cursor = t.feed(b"\x1b[6n");
+            for byte in b"\x1b7\x1b[?47h\x1b[H\x1b[2Jpanels" {
+                t.feed(&[*byte]);
+            }
+            assert!(t.alternate());
+            assert!(screen(&t).starts_with("panels"));
+            assert_eq!(t.history(), (0, 0));
+            t.compact();
+            t.feed(b"\x1b[2J\x1b[?47l\x1b8\x1b[m");
+            assert!(!t.alternate());
+            assert_eq!(screen(&t), before);
+            assert_eq!(t.history(), history);
+            assert_eq!(t.feed(b"\x1b[6n"), cursor);
+            t.feed(b"\r\n");
+            t.feed(line);
+        }
+        assert!(screen(&t).contains("first"));
+        t.scroll(100);
+        assert!(screen(&t).starts_with("oldest"));
+    }
+
+    #[test]
+    fn legacy_screen_modes_share_the_native_buffer_and_exclude_panel_output() {
+        let mut t = Terminal::new(Size { cols: 40, rows: 4 });
+        t.feed(b"\x1b]133;C\x07before\x1b[?1;1047h\x1b[H\x1b[2Jpanels\x1b[?1049h");
+        assert!(t.alternate());
+        assert_eq!(t.arrow('A'), b"\x1bOA");
+        t.resize(Size { cols: 42, rows: 5 });
+        t.feed(b"\x1b[?47l\x1b[?1049lAfter\x1b]133;D\x07");
+        assert!(!t.alternate());
+        assert!(screen(&t).contains("beforeAfter"));
+        assert_eq!(t.last_output(1).unwrap(), "beforeAfter");
+        t.feed(b"\x1b[?1049heditor\x1b[?1047l");
+        assert!(!t.alternate());
+        assert!(screen(&t).contains("beforeAfter"));
+    }
+
     #[test]
     fn restart_preserves_history_but_discards_modes_and_pending_escapes() {
         let mut t = Terminal::new(Size { cols: 40, rows: 4 });

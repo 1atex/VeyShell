@@ -136,7 +136,7 @@ pub(super) fn probe(source: &Source, evidence: bool) -> String {
             services::SOCKET_ENV,
             if evidence { EXTRA } else { "" }
         ),
-        Source::Journal => unreachable!(),
+        Source::Journal | Source::Rc(_) | Source::Messages | Source::Auth => unreachable!(),
     }
 }
 
@@ -254,7 +254,7 @@ impl Step {
     pub fn target(&self) -> &str {
         match &self.source {
             Source::Docker(id) | Source::Service(id) => id,
-            Source::Journal => unreachable!(),
+            Source::Journal | Source::Rc(_) | Source::Messages | Source::Auth => unreachable!(),
         }
     }
 

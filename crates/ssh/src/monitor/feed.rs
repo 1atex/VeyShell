@@ -106,11 +106,12 @@ pub(super) async fn run(
     ssh: &Ssh,
     out: &Events,
     mut rx: watch::Receiver<Option<LogQuery>>,
+    os: &super::Platform<'_>,
 ) -> Result<()> {
     loop {
         let query = rx.borrow_and_update().clone();
         if let Some(q) = query {
-            let result = read(ssh, out, &mut rx, &q).await;
+            let result = read(ssh, out, &mut rx, &q, os).await;
             if rx.has_changed()? {
                 continue;
             }
@@ -129,8 +130,22 @@ async fn read(
     out: &Events,
     rx: &mut watch::Receiver<Option<LogQuery>>,
     q: &LogQuery,
+    os: &super::Platform<'_>,
 ) -> Result<()> {
-    let cmd = services::logs(&q.source, q.follow, q.priority)?;
+    let source = if matches!(q.source, Source::Journal) && os.freebsd(ssh).await? {
+        &Source::Messages
+    } else {
+        &q.source
+    };
+    if rx.has_changed()? {
+        return Ok(());
+    }
+    let priority = if matches!(source, Source::Messages | Source::Auth) {
+        None
+    } else {
+        q.priority
+    };
+    let cmd = services::logs(source, q.follow, priority)?;
     let mut ch = open(ssh, &cmd).await?;
     let mut cancel = rx.clone();
     let seconds = if q.follow { 615 } else { 15 };

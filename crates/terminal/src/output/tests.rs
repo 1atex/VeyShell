@@ -76,9 +76,9 @@ fn limits_do_not_substitute_an_older_result() {
 #[test]
 fn large_line_and_trailing_newline_exactly_at_limit_are_preserved() {
     let mut history = History::default();
-    history.feed(b"\x1b]133;C\x07");
-    history.feed(&vec![b'x'; LIMIT - 1]);
-    history.feed(b"\r\n\x1b]133;D\x07");
+    history.feed(b"\x1b]133;C\x07", |_| {});
+    history.feed(&vec![b'x'; LIMIT - 1], |_| {});
+    history.feed(b"\r\n\x1b]133;D\x07", |_| {});
     assert_eq!(history.last(1).unwrap(), "x".repeat(LIMIT - 1) + "\r\n");
     assert_eq!(history.capture.line.capacity(), 0);
 }
@@ -86,11 +86,11 @@ fn large_line_and_trailing_newline_exactly_at_limit_are_preserved() {
 #[test]
 fn oversized_capture_releases_scratch_without_losing_other_commands() {
     let mut history = History::default();
-    history.feed(b"\x1b]133;C\x07saved\x1b]133;D\x07\x1b]133;C\x07");
-    history.feed(&vec![b'x'; LIMIT - 1]);
-    history.feed(b"\r\nextra\r\n");
+    history.feed(b"\x1b]133;C\x07saved\x1b]133;D\x07\x1b]133;C\x07", |_| {});
+    history.feed(&vec![b'x'; LIMIT - 1], |_| {});
+    history.feed(b"\r\nextra\r\n", |_| {});
     assert_eq!(history.capture.current.capacity(), 0);
-    history.feed(b"\x1b]133;D\x07");
+    history.feed(b"\x1b]133;D\x07", |_| {});
     assert_eq!(history.last(1), Err(OutputError::TooLarge));
     assert_eq!(history.capture.saved[0].as_deref(), Some("saved"));
     assert!(history.capture.line.capacity() <= RETAIN_SCRATCH);

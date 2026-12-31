@@ -46,7 +46,7 @@ impl Job {
         let (prefix, kind) = match probe.source() {
             Source::Docker(_) => ("D", "Docker"),
             Source::Service(_) => ("S", "systemd"),
-            Source::Journal => unreachable!(),
+            Source::Journal | Source::Rc(_) | Source::Messages | Source::Auth => unreachable!(),
         };
         Self {
             label: format!("{prefix}{n} · {kind} · {}", probe.fault()),

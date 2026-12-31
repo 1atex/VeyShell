@@ -265,7 +265,12 @@ impl Frame<'_> {
         let facts = if ok {
             tr!("Проверен статус процессов. Доступность приложения проверьте отдельно.").into()
         } else if rec.warnings.is_empty() {
-            tr!("Метрики  ·  Docker  ·  systemd").into()
+            if t.monitor.freebsd {
+                tr!("Метрики  ·  Jails  ·  rc.d")
+            } else {
+                tr!("Метрики  ·  Docker  ·  systemd")
+            }
+            .into()
         } else {
             rec.warnings.join("   /   ")
         };
@@ -329,7 +334,12 @@ impl Frame<'_> {
                     tr!("При диагностике")
                 },
             );
-            for (i, label) in [tr!("Нагрузка"), "Docker", "systemd"].iter().enumerate() {
+            let labels = if t.monitor.freebsd {
+                [tr!("Нагрузка"), "Jails", "rc.d"]
+            } else {
+                [tr!("Нагрузка"), "Docker", "systemd"]
+            };
+            for (i, label) in labels.iter().enumerate() {
                 let box_r = rect(
                     x + item * i as f32,
                     summary + 36.,

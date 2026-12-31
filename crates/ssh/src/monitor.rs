@@ -61,6 +61,7 @@ pub enum Request {
     Tool(u64, shell::Task),
 }
 pub enum Update {
+    FreeBsd(bool),
     Ports(Reply<Vec<(u16, u64, u64)>>),
     Apps(apps::Checks, apps::Sample),
     Collector(Reply<collector::Snapshot>),
@@ -127,34 +128,102 @@ pub(super) fn pair() -> (Handle, Worker) {
         },
     )
 }
+
+// Detect once per authenticated transport, and only on a monitoring request.
+// A failed or cancelled probe is retried rather than cached as Linux.
+struct Platform<'a> {
+    bsd: tokio::sync::OnceCell<bool>,
+    events: Option<&'a Events>,
+}
+impl<'a> Platform<'a> {
+    fn new(events: Option<&'a Events>) -> Self {
+        Self {
+            bsd: Default::default(),
+            events,
+        }
+    }
+    async fn freebsd(&self, ssh: &Ssh) -> Result<bool> {
+        self.bsd
+            .get_or_try_init(|| async {
+                let raw = exec_limit(ssh, "uname -s", 5, 1024, None).await?;
+                let bsd = is_freebsd(&raw)?;
+                if let Some(out) = self.events {
+                    out.post(Event::Monitor(Update::FreeBsd(bsd))).await?;
+                }
+                Ok(bsd)
+            })
+            .await
+            .copied()
+    }
+}
+fn is_freebsd(raw: &str) -> Result<bool> {
+    match raw.trim() {
+        "FreeBSD" => Ok(true),
+        "Linux" => Ok(false),
+        _ => tr!(bail!("Мониторинг поддерживает Linux и FreeBSD")),
+    }
+}
 impl Worker {
     pub async fn run(self, ssh: &Ssh, out: &Events) {
         let checks = self.plan.clone();
+        let os = Platform::new(Some(out));
         tokio::select! {
-            _=self.fleet.run(ssh)=>{},
+            _=self.fleet.run_with_platform(ssh,&os)=>{},
             _=apps::poll(ssh,out,checks)=>{},
-            _=poll(ssh,out,self.plan)=>{},
-            _=feed::run(ssh,out,self.feed)=>{},
-            _=commands(ssh,out,self.requests)=>{},
+            _=poll(ssh,out,self.plan,&os)=>{},
+            _=feed::run(ssh,out,self.feed,&os)=>{},
+            _=commands(ssh,out,self.requests,&os)=>{},
         }
     }
 }
 
-async fn commands(ssh: &Ssh, out: &Events, mut rx: mpsc::Receiver<Request>) -> Result<()> {
+async fn background(
+    ssh: &Ssh,
+    os: &Platform<'_>,
+    action: collector::Action,
+    settings: Option<collector::Telegram>,
+) -> Reply<collector::Snapshot> {
+    if os.freebsd(ssh).await.map_err(|e| e.to_string())? {
+        return Err(tr!("Фоновый сборщик требует Linux с systemd.").into());
+    }
+    collector::run(ssh, action, settings).await
+}
+
+async fn commands(
+    ssh: &Ssh,
+    out: &Events,
+    mut rx: mpsc::Receiver<Request>,
+    os: &Platform<'_>,
+) -> Result<()> {
     while let Some(req) = rx.recv().await {
         let update = match req {
             Request::Collector(action) => {
-                Update::Collector(collector::run(ssh, action, None).await)
+                Update::Collector(background(ssh, os, action, None).await)
             }
             Request::Telegram(settings) => Update::Collector(
-                collector::run(ssh, collector::Action::Configure, Some(settings)).await,
+                background(ssh, os, collector::Action::Configure, Some(settings)).await,
             ),
-            Request::Ports => Update::Ports(fetch(ssh, inventory::PORTS, inventory::ports).await),
+            Request::Ports => Update::Ports(match os.freebsd(ssh).await {
+                Ok(true) => {
+                    fetch_script(
+                        ssh,
+                        include_str!("monitor/freebsd_ports.sh"),
+                        inventory::ports,
+                    )
+                    .await
+                }
+                Ok(false) => fetch(ssh, inventory::PORTS, inventory::ports).await,
+                Err(e) => Err(e.to_string()),
+            }),
             Request::Stats => {
                 Update::Stats(fetch(ssh, services::STATS, services::parse_stats).await)
             }
             Request::Change(source, action) => {
                 let result = async {
+                    tr!(ensure!(
+                        os.freebsd(ssh).await? == matches!(source, Source::Rc(_)),
+                        "Список служб изменился. Обновите его."
+                    ));
                     let cmd = services::control(&source, action)?;
                     exec(ssh, &cmd, 35).await?;
                     Ok::<_, anyhow::Error>(())
@@ -175,11 +244,61 @@ async fn commands(ssh: &Ssh, out: &Events, mut rx: mpsc::Receiver<Request>) -> R
     Ok(())
 }
 
-async fn sample(ssh: &Ssh) -> Update {
-    Update::Sample(fetch(ssh, metrics::METRICS, metrics::parse_metrics).await)
+async fn fetch_script<T>(ssh: &Ssh, script: &str, parse: fn(&str) -> Result<T>) -> Reply<T> {
+    // SSH runs exec via the login shell, which can be csh. Pass POSIX scripts to sh directly.
+    exec_limit(
+        ssh,
+        "exec /bin/sh -s",
+        12,
+        524288,
+        Some(script.replace('\r', "").as_bytes()),
+    )
+    .await
+    .and_then(|s| parse(&s))
+    .map_err(|e| format!("{e:#}"))
+}
+async fn read_metrics(ssh: &Ssh, os: &Platform<'_>) -> Reply<metrics::Sample> {
+    if os.freebsd(ssh).await.map_err(|e| e.to_string())? {
+        fetch_script(ssh, metrics::FREEBSD_METRICS, metrics::parse_metrics).await
+    } else {
+        fetch(ssh, metrics::METRICS, metrics::parse_metrics).await
+    }
+}
+async fn sample(ssh: &Ssh, os: &Platform<'_>) -> Update {
+    Update::Sample(read_metrics(ssh, os).await)
 }
 
-async fn detail(ssh: &Ssh, view: View) -> Option<Update> {
+async fn detail(ssh: &Ssh, view: View, os: &Platform<'_>) -> Option<Update> {
+    if matches!(view, View::Idle | View::Diagnosis | View::Summary) {
+        return None;
+    }
+    match os.freebsd(ssh).await {
+        Ok(true) => {
+            return match view {
+                View::Processes => Some(Update::Processes(
+                    fetch_script(ssh, metrics::FREEBSD_PROCESSES, metrics::parse_processes).await,
+                )),
+                View::Docker | View::Kubernetes => Some(Update::Docker(
+                    fetch(ssh, inventory::JAILS, inventory::jails).await,
+                )),
+                View::Services => Some(Update::Services(
+                    exec(ssh, services::FREEBSD_SERVICES, 40)
+                        .await
+                        .and_then(|s| services::parse_freebsd_services(&s))
+                        .map_err(|e| format!("{e:#}")),
+                )),
+                _ => None,
+            };
+        }
+        Err(e) => {
+            return Some(match view {
+                View::Processes => Update::Processes(Err(e.to_string())),
+                View::Services => Update::Services(Err(e.to_string())),
+                _ => Update::Docker(Err(e.to_string())),
+            });
+        }
+        Ok(false) => {}
+    }
     match view {
         View::Processes => Some(Update::Processes(
             fetch(ssh, metrics::PROCESSES, metrics::parse_processes).await,
@@ -200,8 +319,9 @@ async fn diagnose(
     out: &Events,
     mut rx: watch::Receiver<Plan>,
     refresh: u64,
+    os: &Platform<'_>,
 ) -> Result<()> {
-    let first = sample(ssh).await;
+    let first = sample(ssh, os).await;
     let next = Instant::now() + Duration::from_secs(1);
     if rx.has_changed()? {
         return Ok(());
@@ -211,7 +331,7 @@ async fn diagnose(
         if rx.has_changed()? {
             return Ok(());
         }
-        let rows = detail(ssh, view).await;
+        let rows = detail(ssh, view, os).await;
         if rx.has_changed()? {
             return Ok(());
         }
@@ -224,7 +344,7 @@ async fn diagnose(
         _ = rx.changed() => return Ok(()),
         _ = sleep_until(next) => {}
     }
-    let second = sample(ssh).await;
+    let second = sample(ssh, os).await;
     if !rx.has_changed()? {
         out.post(Event::Monitor(second)).await?;
     }
@@ -234,7 +354,12 @@ async fn diagnose(
     Ok(())
 }
 
-async fn poll(ssh: &Ssh, out: &Events, mut rx: watch::Receiver<Plan>) -> Result<()> {
+async fn poll(
+    ssh: &Ssh,
+    out: &Events,
+    mut rx: watch::Receiver<Plan>,
+    os: &Platform<'_>,
+) -> Result<()> {
     let mut last_detail = None;
     let mut completed = (View::Idle, 0);
     loop {
@@ -244,13 +369,13 @@ async fn poll(ssh: &Ssh, out: &Events, mut rx: watch::Receiver<Plan>) -> Result<
         if plan.view == View::Diagnosis {
             if changed {
                 completed = key;
-                diagnose(ssh, out, rx.clone(), plan.refresh).await?;
+                diagnose(ssh, out, rx.clone(), plan.refresh, os).await?;
             }
             rx.changed().await?;
             continue;
         }
         if plan.seconds > 0 || (changed && plan.view == View::Summary) {
-            let result = sample(ssh).await;
+            let result = sample(ssh, os).await;
             if rx.has_changed()? {
                 if plan.view == View::Summary {
                     completed = key;
@@ -259,9 +384,15 @@ async fn poll(ssh: &Ssh, out: &Events, mut rx: watch::Receiver<Plan>) -> Result<
             }
             out.post(Event::Monitor(result)).await?;
         }
-        let due = last_detail.is_none_or(|t: Instant| t.elapsed() >= Duration::from_secs(5));
+        // service -e may enumerate hundreds of rc scripts. Manual refresh remains immediate.
+        let interval = if plan.view == View::Services && os.bsd.get() == Some(&true) {
+            30
+        } else {
+            5
+        };
+        let due = last_detail.is_none_or(|t: Instant| t.elapsed() >= Duration::from_secs(interval));
         if changed || (plan.seconds > 0 && due) {
-            let rows = detail(ssh, plan.view).await;
+            let rows = detail(ssh, plan.view, os).await;
             if rx.has_changed()? {
                 continue;
             }
@@ -372,4 +503,17 @@ async fn exec_limit(
         stop(&ch).await;
     }
     result
+}
+
+#[cfg(test)]
+mod platform_tests {
+    use super::*;
+    #[test]
+    fn detect_only_supported_kernels() {
+        assert!(is_freebsd("FreeBSD\r\n").unwrap());
+        assert!(!is_freebsd("Linux\n").unwrap());
+        for other in ["", "OpenBSD", "FreeBSD\nLinux", "Darwin"] {
+            assert!(is_freebsd(other).is_err());
+        }
+    }
 }

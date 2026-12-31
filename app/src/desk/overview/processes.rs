@@ -48,6 +48,7 @@ impl Table {
         for (i, p) in self.rows.iter().enumerate() {
             if s.is_empty()
                 || p.name.to_lowercase().contains(&s)
+                || p.owner.to_lowercase().contains(&s)
                 || (search_pid && p.pid.to_string().contains(&s))
             {
                 self.matching.push(i);
@@ -115,6 +116,19 @@ impl Frame<'_> {
         c.fill(body, 21., p.card);
         let col = (b.w * 0.2).clamp(109., 208.);
         let state = end - col * 2. - 116.;
+        let bsd = t.rows.first().is_some_and(|p| p.pmem.is_some());
+        let owner_width = if bsd && b.w >= 790. { 112. } else { 0. };
+        if owner_width > 0. {
+            self.small(
+                rect(
+                    state - 79. - owner_width,
+                    body.y + 2.,
+                    owner_width - 5.,
+                    36.,
+                ),
+                tr!("Владелец"),
+            );
+        }
         let columns = [
             (end - col * 2., "CPU"),
             (end - col, "RSS"),
@@ -181,9 +195,23 @@ impl Frame<'_> {
                     mix(p.card, p.high, 0.42)
                 },
             );
+            if owner_width > 0. {
+                c.label(
+                    rect(state - 79. - owner_width, y, owner_width - 5., r.h),
+                    &row.owner,
+                    Font::SmallMono,
+                    p.sub,
+                );
+            }
+            let name;
             c.label(
-                rect(x + 17., y, state - x - 100., r.h),
-                &row.name,
+                rect(x + 17., y, state - x - 100. - owner_width, r.h),
+                if bsd && owner_width == 0. {
+                    name = format!("{} · {}", row.name, row.owner);
+                    &name
+                } else {
+                    &row.name
+                },
                 Font::Heavy,
                 p.ink,
             );
@@ -211,7 +239,16 @@ impl Frame<'_> {
             );
             for (j, (value, fraction, ink)) in [
                 (format!("{:.1}%", row.cpu), (row.cpu / 100.).min(1.), p.fg),
-                (amount(row.rss as f32), row.rss as f32 / max as f32, p.green),
+                (
+                    match row.pmem {
+                        Some(percent) if col >= 165. => {
+                            format!("{} · {percent:.1}%", amount(row.rss as f32))
+                        }
+                        _ => amount(row.rss as f32),
+                    },
+                    row.rss as f32 / max as f32,
+                    p.green,
+                ),
             ]
             .into_iter()
             .enumerate()
@@ -245,7 +282,11 @@ impl Frame<'_> {
         let bottom = b.y + b.h - 35.;
         self.small(
             rect(x + 16., bottom, b.w - 156., 30.),
-            tr!("Топ по CPU и RSS   ·   CPU за время работы процесса, 100% = одно ядро"),
+            if bsd {
+                tr!("FreeBSD · CPU и память по данным ps")
+            } else {
+                tr!("Топ по CPU и RSS   ·   CPU за время работы процесса, 100% = одно ядро")
+            },
         );
         if !t.matching.is_empty() {
             let range = format!(
@@ -276,6 +317,8 @@ mod tests {
             state: 'S',
             cpu,
             rss,
+            owner: String::new(),
+            pmem: None,
         };
         table.update(vec![
             process(101, "Api", 20, 2.),

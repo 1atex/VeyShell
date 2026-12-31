@@ -35,6 +35,7 @@ enum Phase {
 struct Capture {
     phase: Phase,
     alternate: bool,
+    legacy_switch: bool,
     hidden: bool,
     bracketed: bool,
     zle: bool,
@@ -48,8 +49,24 @@ struct Capture {
 }
 
 impl History {
-    pub fn feed(&mut self, data: &[u8]) {
-        self.parser.advance(&mut self.capture, data);
+    pub fn feed(&mut self, mut data: &[u8], mut render: impl FnMut(&[u8])) {
+        // ncurses MC uses DEC 47, while Alacritty only switches grids on 1049.
+        // Stop at the parsed CSI boundary so a following erase stays on the
+        // correct grid, even if the SSH packet started mid-sequence.
+        while !data.is_empty() {
+            let n = self
+                .parser
+                .advance_until_terminated(&mut self.capture, data);
+            render(&data[..n]);
+            if std::mem::take(&mut self.capture.legacy_switch) {
+                render(if self.capture.alternate {
+                    b"\x1b[?1049h"
+                } else {
+                    b"\x1b[?1049l"
+                });
+            }
+            data = &data[n..];
+        }
     }
 
     pub fn input(&mut self, enter: bool, term: &Term<Replies>) {
@@ -207,6 +224,10 @@ impl Capture {
 }
 
 impl Perform for Capture {
+    fn terminated(&self) -> bool {
+        self.legacy_switch
+    }
+
     fn print(&mut self, ch: char) {
         if !self.recording() || self.hidden || ch.is_control() {
             return;
@@ -274,7 +295,10 @@ impl Perform for Capture {
         if inter == b"?" && matches!(action, 'h' | 'l') {
             for p in params {
                 match p {
-                    [47 | 1047 | 1049] => self.alternate = action == 'h',
+                    [47 | 1047 | 1049] => {
+                        self.alternate = action == 'h';
+                        self.legacy_switch |= p[0] != 1049;
+                    }
                     [2004] if !self.alternate => {
                         self.bracketed = true;
                         if action == 'l' {

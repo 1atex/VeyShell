@@ -348,7 +348,7 @@ impl Finding {
                 (state, false)
             }
             Source::Service(_) => (raw, raw.lines().any(|s| s == "Type=oneshot")),
-            Source::Journal => unreachable!(),
+            Source::Journal | Source::Rc(_) | Source::Messages | Source::Auth => unreachable!(),
         };
         result.blocked = if oneshot {
             Some(tr!("oneshot · разовая задача"))
