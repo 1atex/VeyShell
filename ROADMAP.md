@@ -9,7 +9,7 @@ I started VeyShell because I kept the same servers in several tools. My priority
 | Platform | Status | What to try |
 | --- | --- | --- |
 | Windows x64 | [Stable 2.6.3](https://github.com/1atex/VeyShell/releases/tag/v2.6.3) | SSH, SFTP, RDP, VNC, Telnet, monitoring and local MCP access |
-| Linux x64, Android and iOS | [Preview builds](https://github.com/1atex/VeyShell/releases/tag/v2.6.0) | Connect over SSH, transfer a file and sync a test profile. The iOS app needs signing. |
+| Linux x64, Android and iOS | [2.6.3 previews](https://github.com/1atex/VeyShell/releases/tag/v2.6.3) | Connect over SSH, transfer a file and sync a test profile. The iOS app needs signing. |
 | Sync server | [Self-hosting guide](selfhost/README.md) | Pair two devices, revoke one and check that the other still syncs |
 
 ## Testing now
@@ -25,7 +25,7 @@ I started VeyShell because I kept the same servers in several tools. My priority
 | Android updates | Install a new preview over the previous one without losing local profiles. This needs a consistent release signing identity. |
 | iOS distribution | Install a signed build on a physical iPhone and test QR pairing, SSH reconnect and revocation. No App Store or TestFlight date yet. |
 | SSH routes | See the path to a host before connecting and tell which hop failed without exposing a proxy password in a report. |
-| Group operations | Find the hosts where a command finished, failed or lost its connection, and review those with an unknown outcome before deciding whether to retry. |
+| Group operations | Filter the last group run to show only hosts with an unknown outcome. Inspect each host before explicitly choosing which commands to retry. |
 
 ## Ideas under discussion
 

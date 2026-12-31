@@ -134,7 +134,7 @@ Keep the server list on one device, use VeyShell sync, or run the [open-source v
 
 Start with the [English deployment guide](selfhost/README.md) or [инструкция на русском](selfhost/README.ru.md). Both cover the data visible to the operator, pairing, backups and recovery.
 
-**Preview clients.** [Download The Windows client and the Linux, Android and iOS previews](https://github.com/1atex/VeyShell/releases/tag/v2.6.0). Linux users can choose a Debian package or tarball. The Android preview uses a temporary test signature. The iOS IPA needs Apple signing. Back up local profiles before replacing a preview build.
+**Preview clients.** [Linux, Android and iOS 2.6.3 downloads](https://github.com/1atex/VeyShell/releases/tag/v2.6.3) · [Preview source](https://github.com/1atex/VeyShell/tree/45616f2fb40a2bf631172cc8480c28ab933d5a75/portable). The preview clients support SSH, SFTP and encrypted profile sync. Linux x64 users can choose a DEB or a tarball. The iOS IPA needs Apple signing. The Android test certificate changed. Back up profiles and check that you have your SSH credentials before removing preview 0.2.0. The new APK cannot install over it.
 
 **Device access.** Every device code grants read and write access to the entire synced book. Revoking a code blocks future sync for all its copies. It cannot remove data already downloaded or disconnect existing SSH sessions. Keep the owner key offline and refresh any Google recovery backup after switching to device access.
 
@@ -248,6 +248,8 @@ Every push and pull request runs formatting checks, Clippy, tests and a Windows 
 CI builds are unsigned.
 
 ## Questions and feedback
+
+[Changelog](https://veyshell.tech/en/changelog/) · [Import sessions](https://veyshell.tech/en/guides/import-sessions/) · [SSH proxies and jump hosts](https://veyshell.tech/en/guides/ssh-proxy/)
 
 - [Ask a question](https://github.com/1atex/VeyShell/discussions/categories/q-a) or [discuss an idea](https://github.com/1atex/VeyShell/discussions/categories/ideas). English and Russian are both welcome.
 - [Report a bug or request a feature](https://github.com/1atex/VeyShell/issues/new/choose). Keep credentials, MCP setup commands, real addresses and usernames out of public reports.

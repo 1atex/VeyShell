@@ -4,7 +4,7 @@
 
 Sync a list of SSH servers between devices using a Linux host you control. The server stores one encrypted snapshot per vault. It does not open SSH connections, run commands, or need a Google account. If you only use one device, you can leave sync off.
 
-**[Get the clients](https://github.com/1atex/VeyShell/releases/tag/v2.6.0)** · Windows 2.6.0 and preview 0.2.0 for Linux, Android and iOS. The Android preview uses a temporary test signature and may require a fresh installation. Back up your local data before uninstalling. Sign the IPA with your own Apple identity before installing. The older 2.5.4 Windows client and standalone bridge cannot use this server.
+**[Get the clients](https://github.com/1atex/VeyShell/releases/tag/v2.6.3)** · Windows 2.6.3 and preview 2.6.3 for Linux, Android and iOS. A change of test certificate prevents Android from installing this APK over preview 0.2.0. Back up your local data before uninstalling. Sign the IPA with your own Apple identity before installing. The older 2.5.4 Windows client and standalone bridge cannot use this server.
 
 ## Set up the first device
 
