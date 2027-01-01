@@ -145,53 +145,6 @@ class _WorkspaceState extends State<Workspace> {
     return KeyEventResult.ignored;
   }
 
-  Widget keys() {
-    const rows = <String, String>{
-      'Esc': '\x1b',
-      'Tab': '\t',
-      'Ctrl C': '\x03',
-      'Ctrl D': '\x04',
-      'Ctrl L': '\x0c',
-      '←': '\x1b[D',
-      '↑': '\x1b[A',
-      '↓': '\x1b[B',
-      '→': '\x1b[C',
-      'Home': '\x1b[H',
-      'End': '\x1b[F',
-      'PgUp': '\x1b[5~',
-      'PgDn': '\x1b[6~',
-    };
-    return SizedBox(
-      height: 48,
-      child: ListView(
-        scrollDirection: Axis.horizontal,
-        children: [
-          for (final entry in rows.entries)
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 2),
-              child: TextButton(
-                style: TextButton.styleFrom(
-                  minimumSize: const Size(46, 42),
-                  padding: const EdgeInsets.symmetric(horizontal: 12),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(11),
-                  ),
-                  backgroundColor: entry.key == 'Esc' || entry.key == 'Tab'
-                      ? context.colors.primaryContainer
-                      : context.colors.surfaceContainerHigh,
-                  foregroundColor: entry.key == 'Esc' || entry.key == 'Tab'
-                      ? context.colors.primary
-                      : context.colors.onSurface,
-                ),
-                onPressed: () => widget.session.send(entry.value),
-                child: Text(entry.key),
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (c, box) {
@@ -337,10 +290,152 @@ class _WorkspaceState extends State<Workspace> {
                 ],
               ),
             ),
-            if (showKeys) keys(),
+            if (showKeys) _TerminalKeys(widget.session.terminal),
           ],
         ),
       );
     },
   );
+}
+
+enum _KeyRow { navigation, control, function }
+
+class _TerminalKeys extends StatefulWidget {
+  const _TerminalKeys(this.terminal);
+  final Terminal terminal;
+
+  @override
+  State<_TerminalKeys> createState() => _TerminalKeysState();
+}
+
+class _TerminalKeysState extends State<_TerminalKeys> {
+  _KeyRow row = _KeyRow.navigation;
+
+  static const navigation = {
+    'Esc': TerminalKey.escape,
+    'Tab': TerminalKey.tab,
+    'Ctrl C': TerminalKey.keyC,
+    '←': TerminalKey.arrowLeft,
+    '↑': TerminalKey.arrowUp,
+    '↓': TerminalKey.arrowDown,
+    '→': TerminalKey.arrowRight,
+    'Home': TerminalKey.home,
+    'End': TerminalKey.end,
+    'PgUp': TerminalKey.pageUp,
+    'PgDn': TerminalKey.pageDown,
+    'Ins': TerminalKey.insert,
+    'Del': TerminalKey.delete,
+  };
+  static const control = {
+    'Ctrl O': TerminalKey.keyO,
+    'Ctrl R': TerminalKey.keyR,
+    'Ctrl W': TerminalKey.keyW,
+    'Ctrl D': TerminalKey.keyD,
+    'Ctrl L': TerminalKey.keyL,
+    'Ctrl A': TerminalKey.keyA,
+    'Ctrl E': TerminalKey.keyE,
+    'Ctrl U': TerminalKey.keyU,
+    'Ctrl K': TerminalKey.keyK,
+    'Ctrl Z': TerminalKey.keyZ,
+    'Ctrl X': TerminalKey.keyX,
+    'Ctrl C': TerminalKey.keyC,
+  };
+  static const function = {
+    'F1': TerminalKey.f1,
+    'F2': TerminalKey.f2,
+    'F3': TerminalKey.f3,
+    'F4': TerminalKey.f4,
+    'F5': TerminalKey.f5,
+    'F6': TerminalKey.f6,
+    'F7': TerminalKey.f7,
+    'F8': TerminalKey.f8,
+    'F9': TerminalKey.f9,
+    'F10': TerminalKey.f10,
+    'F11': TerminalKey.f11,
+    'F12': TerminalKey.f12,
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    final keys = switch (row) {
+      _KeyRow.navigation => navigation,
+      _KeyRow.control => control,
+      _KeyRow.function => function,
+    };
+    final colors = context.colors;
+    final style = TextButton.styleFrom(
+      minimumSize: const Size(44, 44),
+      padding: const EdgeInsets.symmetric(horizontal: 8),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(11)),
+      backgroundColor: colors.surfaceContainerHigh,
+      foregroundColor: colors.onSurface,
+    );
+
+    Widget selector(_KeyRow target, String label, String hint) {
+      final selected = row == target;
+      return Semantics(
+        selected: selected,
+        child: Tooltip(
+          message: hint,
+          child: TextButton(
+            style: style.copyWith(
+              backgroundColor: WidgetStatePropertyAll(
+                selected ? colors.primary : colors.primaryContainer,
+              ),
+              foregroundColor: WidgetStatePropertyAll(
+                selected ? colors.onPrimary : colors.onPrimaryContainer,
+              ),
+            ),
+            onPressed: () => setState(() {
+              row = selected ? _KeyRow.navigation : target;
+            }),
+            child: Text(label),
+          ),
+        ),
+      );
+    }
+
+    // Keep the selectors reachable even after scrolling to F12. The system
+    // keyboard stays in its normal mode, only these shortcuts send Ctrl.
+    return SizedBox(
+      height: 48,
+      child: Row(
+        spacing: 4,
+        children: [
+          selector(
+            _KeyRow.control,
+            'Ctrl',
+            context.tr('Ctrl shortcuts', 'Сочетания с Ctrl'),
+          ),
+          selector(
+            _KeyRow.function,
+            'Fn',
+            context.tr('Function keys', 'Функциональные клавиши'),
+          ),
+          Expanded(
+            child: SingleChildScrollView(
+              key: ValueKey(row),
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                spacing: 4,
+                children: [
+                  for (final entry in keys.entries)
+                    TextButton(
+                      style: style,
+                      onPressed: () => widget.terminal.keyInput(
+                        entry.value,
+                        ctrl:
+                            row == _KeyRow.control ||
+                            entry.value == TerminalKey.keyC,
+                      ),
+                      child: Text(entry.key),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }

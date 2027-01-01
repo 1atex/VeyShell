@@ -2,6 +2,49 @@ part of 'main.dart';
 
 const _channel = MethodChannel('tech.veyshell.client/home');
 
+// HostLibrary replaces the Host object even when only its credentials change.
+// Snapshot an opaque local generation so delayed SwiftUI confirmations cannot
+// erase newer credentials. Never derive it from a password, key or fingerprint.
+final _hostVersions = Expando<int>();
+int _nextHostVersion = 0;
+
+extension AppleProfile on Host {
+  Map<String, Object> get appleProfile => {
+    ...profile(),
+    'version': _hostVersions[this] ??= ++_nextHostVersion,
+  };
+}
+
+extension AppleHostAccess on HostLibrary {
+  Host appleHost(Map<String, dynamic> profile) {
+    final host = hosts.where((h) => h.id == profile['id']).firstOrNull;
+    if (host == null ||
+        !host.appleProfile.entries.every((e) => profile[e.key] == e.value)) {
+      throw const LibraryError('staleEditor');
+    }
+    return host;
+  }
+
+  Future<Map<String, Object?>> appleAccess(Map<String, dynamic> profile) async {
+    final host = appleHost(profile);
+    final login = await credentials(host.id);
+    appleHost(profile);
+    return {
+      'fingerprint': host.fingerprint,
+      'saved': !login.empty,
+      'shared': linked && syncSecrets,
+    };
+  }
+
+  Future<void> appleForget(Map<String, dynamic> profile) async {
+    final host = appleHost(profile);
+    if (profile['shared'] != (linked && syncSecrets)) {
+      throw const LibraryError('staleEditor');
+    }
+    await save(host, const Credentials(), expected: host);
+  }
+}
+
 // Never publish a login secret, fingerprint or recovery code in a snapshot.
 // Recovery codes only cross the bridge on explicit create/reveal/join.
 extension _AppleHome on _HomeState {
@@ -10,8 +53,15 @@ extension _AppleHome on _HomeState {
       'visible': visible,
       'ru': context.ru,
       'dark': context.colors.brightness == Brightness.dark,
-      'hosts': [for (final h in book.hosts) h.profile()],
-      'sessions': sessions.keys.toList(),
+      'hosts': [for (final h in book.hosts) h.appleProfile],
+      'sessions': [
+        for (final id in sessions.keys)
+          if (!_offline(id)) id,
+      ],
+      'offline': [
+        for (final id in sessions.keys)
+          if (_offline(id)) id,
+      ],
       'dirty': book.dirty,
       'revision': book.revision,
       'canJoin': book.canJoin,
@@ -57,7 +107,6 @@ extension _AppleHome on _HomeState {
   Future<dynamic> _handleHome(MethodCall call) async {
     final a = Map<String, dynamic>.from(call.arguments as Map);
     final id = a['id'] as String? ?? '';
-    Host existing() => book.hosts.firstWhere((h) => h.id == id);
     try {
       if ((book.selfHost != null || (book.managed && !book.owner)) &&
           call.method.startsWith('google') &&
@@ -67,17 +116,26 @@ extension _AppleHome on _HomeState {
       }
       switch (call.method) {
         case 'connect':
-          await _connect(existing(), a['sftp'] == true);
+          await _connect(book.appleHost(a), a['sftp'] == true);
+          break;
+        case 'lastOutput':
+          final host = book.appleHost(a);
+          if (!sessions.containsKey(host.id) || !_offline(host.id)) {
+            throw const LibraryError('staleEditor');
+          }
+          _show(host.id, false);
+          break;
+        case 'hostAccess':
+          return await book.appleAccess(a);
+        case 'forgetCredentials':
+          await book.appleForget(a);
           break;
         case 'save':
-          final before = id.isEmpty ? null : existing();
-          if (before != null) {
-            final original = Map<String, dynamic>.from(a['original'] as Map);
-            if (!before.profile().entries.every(
-              (e) => original[e.key] == e.value,
-            )) {
-              throw const LibraryError('staleEditor');
-            }
+          final before = id.isEmpty
+              ? null
+              : book.appleHost(Map<String, dynamic>.from(a['original'] as Map));
+          if (before != null && id != before.id) {
+            throw const LibraryError('staleEditor');
           }
           final host = Host.fromProfile({
             ...a,
@@ -90,10 +148,7 @@ extension _AppleHome on _HomeState {
           );
           break;
         case 'remove':
-          final removing = existing();
-          if (!removing.profile().entries.every((e) => a[e.key] == e.value)) {
-            throw const LibraryError('staleEditor');
-          }
+          final removing = book.appleHost(a);
           await book.remove(removing.id, expected: removing);
           break;
         case 'settings':

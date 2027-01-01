@@ -5,13 +5,14 @@ import Flutter
 
 struct VeyHost: Identifiable, Hashable {
     var id: String
+    let version: Int
     var name: String
     var group: String
     var host: String
     var port: Int
     var user: String
     var profile: [String: Any] {
-        ["id": id, "name": name, "host": host, "user": user, "port": port, "group": group]
+        ["id": id, "version": version, "name": name, "host": host, "user": user, "port": port, "group": group]
     }
 }
 
@@ -19,6 +20,7 @@ struct VeyHost: Identifiable, Hashable {
 final class VeyModel: ObservableObject {
     @Published var hosts: [VeyHost] = []
     @Published var sessions: [String] = []
+    @Published var offline: Set<String> = []
     @Published var busy = false
     @Published var error: String?
     @Published var ru = false
@@ -113,11 +115,13 @@ final class VeyModel: ObservableObject {
         dirty = data["dirty"] as? Bool == true
         canJoin = data["canJoin"] as? Bool == true
         sessions = data["sessions"] as? [String] ?? []
+        offline = Set(data["offline"] as? [String] ?? [])
         hosts = (data["hosts"] as? [[String: Any]] ?? []).compactMap { value -> VeyHost? in
-            guard let id = value["id"] as? String, let name = value["name"] as? String,
+            guard let id = value["id"] as? String, let version = value["version"] as? Int,
+                  let name = value["name"] as? String,
                   let group = value["group"] as? String, let port = value["port"] as? Int,
                   let address = value["host"] as? String, let user = value["user"] as? String else { return nil }
-            return VeyHost(id: id, name: name, group: group, host: address, port: port, user: user)
+            return VeyHost(id: id, version: version, name: name, group: group, host: address, port: port, user: user)
         }
         if let message = data["error"] as? String { error = message }
         if let sync = data["sync"] as? Bool { syncPage = sync }

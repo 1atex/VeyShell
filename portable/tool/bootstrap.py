@@ -148,15 +148,19 @@ def android(base):
 """, encoding="utf-8")
     ElementTree.parse(rules)
     activity = main / "kotlin" / Path(*APP_ID.split(".")) / "MainActivity.kt"
-    replace(activity, "class MainActivity : FlutterActivity()",
-            """class MainActivity : FlutterActivity() {
-    override fun onCreate(savedInstanceState: android.os.Bundle?) {
-        window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
-        super.onCreate(savedInstanceState)
-    }
-}""")
+    template = ROOT / "tool" / "MainActivity.kt"
+    if not activity.is_file() or not template.read_text(encoding="utf-8").startswith(f"package {APP_ID}\n"):
+        raise RuntimeError("Incorrect Android activity")
+    shutil.copyfile(template, activity)
     gradle = app / "build.gradle.kts"
     replace(gradle, "minSdk = flutter.minSdkVersion", "minSdk = maxOf(23, flutter.minSdkVersion)")
+    # Play services downloads the scanner only when the user requests it.
+    with gradle.open("a", encoding="utf-8") as output:
+        output.write("""
+dependencies {
+    implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
+}
+""")
     script = gradle.read_text(encoding="utf-8")
     if f'applicationId = "{APP_ID}"' not in script:
         raise RuntimeError("Incorrect Android identifier")

@@ -13,6 +13,7 @@ import 'models.dart';
 import 'picker.dart';
 import 'ssh.dart';
 import 'ui/appearance.dart';
+import 'ui/disconnected.dart';
 import 'ui/editor.dart';
 import 'ui/servers.dart';
 import 'ui/style.dart';
@@ -34,8 +35,13 @@ Future<void> main() async {
 }
 
 class VeyShell extends StatefulWidget {
-  const VeyShell({required this.library, super.key});
+  const VeyShell({
+    required this.library,
+    this.newSession = SshSession.new,
+    super.key,
+  });
   final HostLibrary library;
+  final SshSession Function() newSession;
   @override
   State<VeyShell> createState() => _VeyShellState();
 }
@@ -119,13 +125,14 @@ class _VeyShellState extends State<VeyShell> with WidgetsBindingObserver {
         if (_hidden) ColoredBox(color: context.colors.surface),
       ],
     ),
-    home: _Home(widget.library),
+    home: _Home(widget.library, widget.newSession),
   );
 }
 
 class _Home extends StatefulWidget {
-  const _Home(this.book);
+  const _Home(this.book, this.newSession);
   final HostLibrary book;
+  final SshSession Function() newSession;
 
   @override
   State<_Home> createState() => _HomeState();
@@ -136,7 +143,9 @@ class _HomeState extends State<_Home> {
   final sessions = <String, (Host, SshSession)>{};
   SshSession? connecting;
   String? active;
-  bool files = false;
+  final fileTabs = <String>{};
+  final reconnectErrors = <String, Object>{};
+  bool _offline(String id) => sessions[id]?.$2.connected == false;
   int page = 0;
   bool loading = true;
   Object? failure;
@@ -194,26 +203,42 @@ class _HomeState extends State<_Home> {
 
   void _drop(String id) {
     sessions.remove(id)?.$2.close();
-    if (active == id) active = sessions.keys.firstOrNull;
-    if (active == null && page == 1) page = 0;
+    fileTabs.remove(id);
+    reconnectErrors.remove(id);
+    if (active == id) {
+      active = sessions.keys.firstOrNull;
+      // Do not silently redirect keyboard input to another host.
+      if (page == 1) page = 0;
+    }
   }
 
   void _show(String id, bool sftp) {
     setState(() {
       active = id;
-      files = sftp;
+      if (sftp) {
+        fileTabs.add(id);
+      } else {
+        fileTabs.remove(id);
+      }
       page = 1;
     });
   }
 
   Future<void> _connect(Host host, bool sftp) async {
     if (connecting != null) return;
-    if (sessions.containsKey(host.id)) {
+    if (!book.hosts.contains(host)) {
+      context.notify(context.error(const LibraryError('staleEditor')));
+      return;
+    }
+    if (sessions.containsKey(host.id) && !_offline(host.id)) {
       _show(host.id, sftp);
       return;
     }
-    final session = SshSession();
-    setState(() => connecting = session);
+    final session = widget.newSession();
+    setState(() {
+      reconnectErrors.remove(host.id);
+      connecting = session;
+    });
     bool current() =>
         mounted &&
         session == connecting &&
@@ -263,18 +288,25 @@ class _HomeState extends State<_Home> {
           credentials,
         );
       if (!current()) return;
-      sessions[host.id] = (host, session);
+      // Use the freshly pinned profile on the next connection, even if the
+      // first login didn't persist credentials.
+      sessions[host.id] = (
+        book.hosts.firstWhere((h) => h.id == host.id),
+        session,
+      );
       _show(host.id, sftp);
       unawaited(
         session.done.then((_) {
           if (!mounted || sessions[host.id]?.$2 != session) return;
-          setState(() => _drop(host.id));
-          context.notify(context.tr('SSH disconnected', 'SSH отключён'));
+          // Keep the old buffer in memory until explicitly closed or replaced.
+          setState(() {});
         }),
       );
     } catch (e) {
       if (current()) {
-        if (Platform.isIOS) {
+        if (page == 1 && active == host.id && _offline(host.id)) {
+          reconnectErrors[host.id] = e;
+        } else if (Platform.isIOS && page != 1) {
           _notice = context.error(e);
         } else {
           context.notify(context.error(e));
@@ -351,13 +383,22 @@ class _HomeState extends State<_Home> {
           ),
         ),
       );
+    } else if (working && _offline(pair.$1.id)) {
+      body = Disconnected(
+        error: reconnectErrors[pair.$1.id],
+        key: ObjectKey(pair.$2),
+        session: pair.$2,
+        host: pair.$1,
+        reconnect: () => _connect(pair.$1, fileTabs.contains(pair.$1.id)),
+        close: () => setState(() => _drop(pair.$1.id)),
+      );
     } else if (working) {
       body = Workspace(
         key: ObjectKey(pair.$2),
         session: pair.$2,
         host: pair.$1,
-        files: files,
-        toggle: () => setState(() => files = !files),
+        files: fileTabs.contains(pair.$1.id),
+        toggle: () => _show(pair.$1.id, !fileTabs.contains(pair.$1.id)),
         disconnect: _disconnect,
       );
     } else if (Platform.isIOS) {
@@ -367,7 +408,13 @@ class _HomeState extends State<_Home> {
     } else {
       body = Servers(
         book,
-        connected: sessions.keys.toSet(),
+        connected: sessions.keys.where((id) => !_offline(id)).toSet(),
+        offline: sessions.keys.where(_offline).toSet(),
+        review: (host) {
+          if (_offline(host.id) && book.hosts.contains(host)) {
+            _show(host.id, fileTabs.contains(host.id));
+          }
+        },
         connect: _connect,
         sync: () => navigate(2),
       );
@@ -380,9 +427,15 @@ class _HomeState extends State<_Home> {
             padding: const EdgeInsets.only(right: 6),
             child: ChoiceChip(
               showCheckmark: false,
-              avatar: const Icon(Icons.circle, size: 10),
+              avatar: _offline(entry.key)
+                  ? Icon(
+                      Icons.link_off,
+                      size: 17,
+                      semanticLabel: t('Disconnected', 'Отключено'),
+                    )
+                  : const Icon(Icons.circle, size: 10),
               selected: working && active == entry.key,
-              onSelected: (_) => _show(entry.key, false),
+              onSelected: (_) => _show(entry.key, fileTabs.contains(entry.key)),
               label: Text(entry.value.$1.name),
             ),
           ),

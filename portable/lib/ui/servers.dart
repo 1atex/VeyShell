@@ -9,12 +9,16 @@ class Servers extends StatefulWidget {
   const Servers(
     this.book, {
     required this.connected,
+    required this.offline,
+    required this.review,
     required this.connect,
     required this.sync,
     super.key,
   });
   final HostLibrary book;
   final Set<String> connected;
+  final Set<String> offline;
+  final ValueChanged<Host> review;
   final void Function(Host, bool) connect;
   final VoidCallback sync;
   @override
@@ -121,6 +125,7 @@ class _ServersState extends State<Servers> {
   Widget details(Host h, {bool sheet = false}) {
     final t = context.tr;
     final busy = widget.connected.contains(h.id);
+    final disconnected = widget.offline.contains(h.id);
     void launch(VoidCallback action) {
       if (sheet) Navigator.pop(context);
       action();
@@ -177,13 +182,27 @@ class _ServersState extends State<Servers> {
               FilledButton.icon(
                 onPressed: () => launch(() => widget.connect(h, false)),
                 icon: const Icon(Icons.terminal),
-                label: Text(busy ? t('Resume', 'Вернуться') : 'SSH'),
+                label: Text(
+                  disconnected
+                      ? t('Reconnect', 'Переподключиться')
+                      : busy
+                      ? t('Resume', 'Вернуться')
+                      : 'SSH',
+                ),
               ),
               FilledButton.tonalIcon(
                 onPressed: () => launch(() => widget.connect(h, true)),
                 icon: const Icon(Icons.folder_outlined),
                 label: const Text('SFTP'),
               ),
+              if (disconnected)
+                TextButton.icon(
+                  onPressed: () => launch(() => widget.review(h)),
+                  icon: const Icon(Icons.history),
+                  label: Text(
+                    t('Last terminal output', 'Последний вывод терминала'),
+                  ),
+                ),
             ],
           ),
           const SizedBox(height: 14),

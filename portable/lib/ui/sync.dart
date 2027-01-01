@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
 
 import '../google.dart';
@@ -205,6 +206,36 @@ class _SyncPageState extends State<SyncPage> {
       setup = '';
       await reveal(code);
     }, '');
+  }
+
+  Future<void> scan() async {
+    if (busy || book.autoBusy || !book.canJoin) return;
+    setState(() {
+      busy = true;
+      message = null;
+      error = false;
+    });
+    String? key;
+    try {
+      key = await scanPairingKey();
+    } catch (e) {
+      if (!mounted) return;
+      error = true;
+      message = e is LibraryError
+          ? context.tr(
+              'Use a VeyShell pairing QR code from your other device.',
+              'Покажите QR-код подключения VeyShell с другого устройства.',
+            )
+          : context.tr(
+              'Scanner unavailable. It requires Google Play services. Try again or link with a key.',
+              'Для сканирования нужны сервисы Google Play. Попробуйте ещё раз или подключитесь по ключу.',
+            );
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+    if (mounted && key != null && book.canJoin && !book.autoBusy) {
+      await join(key);
+    }
   }
 
   Future<void> join([String? restored]) async {
@@ -461,6 +492,13 @@ class _SyncPageState extends State<SyncPage> {
                         t('Vault created.', 'Хранилище создано.'),
                         primary: true,
                       ),
+                      if (defaultTargetPlatform == TargetPlatform.android &&
+                          book.canJoin)
+                        FilledButton.tonalIcon(
+                          onPressed: waiting ? null : scan,
+                          icon: const Icon(Icons.qr_code_scanner),
+                          label: Text(t('Scan QR code', 'Сканировать QR-код')),
+                        ),
                       OutlinedButton.icon(
                         onPressed: waiting || !book.canJoin ? null : join,
                         icon: const Icon(Icons.link),

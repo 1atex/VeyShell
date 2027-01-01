@@ -2,10 +2,50 @@ import 'dart:async';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:qr/qr.dart';
 
+import '../models.dart';
 import '../vault.dart';
 import 'style.dart';
+
+const _prefix = 'veyshell:link:';
+const _scanner = MethodChannel('tech.veyshell.client/pairing');
+
+// Accept the same payloads as apple/Scanner.swift. Managed owner keys must
+// never be used for pairing. No URL decoding or whitespace normalization.
+String pairingKey(String text) {
+  if (!text.startsWith(_prefix) || text.length > _prefix.length + 242) {
+    throw const LibraryError('invalid');
+  }
+  final key = text.substring(_prefix.length);
+  if (isOwnerKey(key)) throw const LibraryError('invalid');
+  recoveryHost(key);
+  return key;
+}
+
+Future<String?> scanPairingKey() async {
+  final text = await _scanner.invokeMethod<String>('scan');
+  if (text == null) return null;
+  final key = pairingKey(text);
+  // Android may deliver the camera result before the activity has focus.
+  // A private dialog would otherwise silently close before being shown.
+  final state = WidgetsBinding.instance.lifecycleState;
+  if (state != null && state != AppLifecycleState.resumed) {
+    final resumed = Completer<void>();
+    final listener = AppLifecycleListener(
+      onResume: () {
+        if (!resumed.isCompleted) resumed.complete();
+      },
+    );
+    try {
+      await resumed.future.timeout(const Duration(seconds: 5));
+    } finally {
+      listener.dispose();
+    }
+  }
+  return key;
+}
 
 Future<void> showPrivateDialog(
   BuildContext context,
@@ -75,11 +115,12 @@ Future<void> showPairingCode(
   String key, {
   String? device,
 }) {
-  recoveryHost(key);
+  final payload = '$_prefix$key';
+  pairingKey(payload);
   // Match apple/Scanner.swift. Never use a web view, URL or cloud image service.
   final qr = QrImage(
     QrCode(
-      payload: QrPayload.fromString('veyshell:link:$key'),
+      payload: QrPayload.fromString(payload),
       errorCorrectLevel: QrErrorCorrectLevel.medium,
     ),
   );
@@ -125,8 +166,8 @@ Future<void> showPairingCode(
             const SizedBox(height: 16),
             Text(
               c.tr(
-                'In VeyShell on your iPhone, open Sync and scan the code. It hides after 60 seconds or when this window loses focus.',
-                'На iPhone откройте синхронизацию VeyShell и отсканируйте код. Он скроется через 60 секунд или при смене окна.',
+                'On your phone, open Sync in VeyShell and scan the code. It hides after 60 seconds or when this window loses focus.',
+                'На телефоне откройте синхронизацию VeyShell и отсканируйте код. Он скроется через 60 секунд или при смене окна.',
               ),
             ),
           ],

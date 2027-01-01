@@ -444,6 +444,14 @@ private struct VeyEditorTarget: Identifiable {
     let original: VeyHost?
 }
 
+private struct VeyAccessTarget: Identifiable {
+    let id = UUID()
+    let host: VeyHost
+    let fingerprint: String?
+    let saved: Bool
+    let shared: Bool
+}
+
 private struct VeyServerGroup: Identifiable {
     let id: String
     let hosts: [VeyHost]
@@ -462,6 +470,7 @@ struct VeyHome: View {
     @State private var collapsed: Set<String> = []
     @State private var appearance = false
     @State private var editor: VeyEditorTarget?
+    @State private var access: VeyAccessTarget?
     @State private var removing: VeyHost?
 
     init(model: VeyModel) {
@@ -546,11 +555,14 @@ struct VeyHome: View {
                 editor = nil
             }
         }
+        .sheet(item: $access, onDismiss: { model.error = nil }) { target in
+            VeyHostAccess(model: model, target: target)
+        }
     }
 
     private var errorVisible: Binding<Bool> {
-        Binding(get: { model.error != nil && editor == nil && !appearance && !model.syncPage },
-                set: { if !$0 && editor == nil && !appearance && !model.syncPage { model.error = nil } })
+        Binding(get: { model.error != nil && editor == nil && access == nil && !appearance && !model.syncPage },
+                set: { if !$0 && editor == nil && access == nil && !appearance && !model.syncPage { model.error = nil } })
     }
 
     private var serverPage: some View {
@@ -757,11 +769,14 @@ struct VeyHome: View {
     }
 
     private func connect(_ host: VeyHost, files: Bool) {
-        model.call("connect", ["id": host.id, "sftp": files])
+        var args = host.profile
+        args["sftp"] = files
+        model.call("connect", args)
     }
 
     private func row(_ host: VeyHost) -> some View {
         let live = model.sessions.contains(host.id)
+        let offline = model.offline.contains(host.id)
         return HStack(spacing: 0) {
             Button { connect(host, files: false) } label: {
                 HStack(spacing: model.compact ? 8 : 12) {
@@ -776,7 +791,10 @@ struct VeyHome: View {
                             .foregroundColor(live ? palette.accent : .secondary)
                             .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
                             .truncationMode(.middle)
-                        if typeSize.isAccessibilitySize && live {
+                        if offline {
+                            Label(model.tr("Disconnected", "Отключён"), systemImage: "bolt.slash")
+                                .font(.caption).foregroundColor(.secondary)
+                        } else if typeSize.isAccessibilitySize && live {
                             Label(model.tr("Connected", "Подключён"), systemImage: "terminal.fill")
                                 .font(.caption).foregroundColor(palette.accent)
                         }
@@ -787,7 +805,8 @@ struct VeyHome: View {
             }
             .buttonStyle(.plain)
             .accessibilityValue(live ? model.tr("Connected", "Подключён") : model.tr("Disconnected", "Отключён"))
-            .accessibilityHint(model.tr("Open SSH terminal", "Открыть терминал SSH"))
+            .accessibilityHint(offline ? model.tr("Reconnect over SSH", "Переподключиться по SSH")
+                                       : model.tr("Open SSH terminal", "Открыть терминал SSH"))
             if !typeSize.isAccessibilitySize && !model.compact {
                 Button { connect(host, files: true) } label: {
                     Image(systemName: "folder").frame(width: 44, height: 44).contentShape(Rectangle())
@@ -796,9 +815,7 @@ struct VeyHome: View {
                 .accessibilityLabel("SFTP · " + host.name)
             }
             Menu {
-                filesButton(host)
-                editButton(host)
-                deleteButton(host)
+                hostActions(host)
             } label: {
                 Image(systemName: "ellipsis").frame(width: 44, height: 44).contentShape(Rectangle())
             }
@@ -808,10 +825,7 @@ struct VeyHome: View {
         .listRowInsets(EdgeInsets(top: model.compact ? 1 : 8, leading: 14,
                                  bottom: model.compact ? 1 : 8, trailing: 4))
         .contextMenu {
-            Button { connect(host, files: false) } label: { Label("SSH", systemImage: "terminal") }
-            filesButton(host)
-            editButton(host)
-            deleteButton(host)
+            hostActions(host)
         }
         .swipeActions(edge: .leading) {
             filesButton(host).tint(palette.second)
@@ -820,6 +834,35 @@ struct VeyHome: View {
             deleteButton(host)
             editButton(host).tint(palette.accent)
         }
+    }
+
+    @ViewBuilder
+    private func hostActions(_ host: VeyHost) -> some View {
+        let offline = model.offline.contains(host.id)
+        Button { connect(host, files: false) } label: {
+            Label(offline ? model.tr("Reconnect", "Переподключиться") : "SSH", systemImage: "terminal")
+        }
+        if offline {
+            Button { model.call("lastOutput", host.profile) } label: {
+                Label(model.tr("Last terminal output", "Последний вывод терминала"), systemImage: "clock")
+            }
+        }
+        filesButton(host)
+        Button {
+            model.call("hostAccess", host.profile) { result in
+                guard let info = result as? [String: Any], let saved = info["saved"] as? Bool,
+                      let shared = info["shared"] as? Bool else {
+                    model.error = model.tr("Cannot read SSH details.", "Не удалось получить сведения SSH.")
+                    return
+                }
+                access = VeyAccessTarget(host: host, fingerprint: info["fingerprint"] as? String,
+                                         saved: saved, shared: shared)
+            }
+        } label: {
+            Label(model.tr("Credentials & fingerprint", "Данные входа и отпечаток"), systemImage: "key")
+        }
+        editButton(host)
+        deleteButton(host)
     }
 
     private func filesButton(_ host: VeyHost) -> some View {
@@ -836,6 +879,98 @@ struct VeyHome: View {
         Button(role: .destructive) { removing = host } label: {
             Label(model.tr("Delete", "Удалить"), systemImage: "trash")
         }
+    }
+}
+
+@MainActor
+private struct VeyHostAccess: View {
+    @ObservedObject var model: VeyModel
+    let target: VeyAccessTarget
+    @Environment(\.dismiss) private var dismiss
+    @State private var confirming = false
+
+    private var current: Bool {
+        model.hosts.contains(target.host) && (model.linked && model.syncSecrets) == target.shared
+    }
+
+    private var effect: String {
+        let local = model.tr("The profile and trusted fingerprint stay on this device. The next connection will ask for a password or key.",
+                             "Профиль и доверенный отпечаток сохранятся. При следующем подключении потребуется пароль или ключ.")
+        if !target.shared { return local }
+        return local + "\n\n" + model.tr("Sync may also delete these credentials on your other devices.",
+                                         "При синхронизации эти данные входа могут удалиться и на других устройствах.")
+    }
+
+    var body: some View {
+        let palette = VeyHomePalette(dark: model.dark, id: model.palette)
+        return NavigationView {
+            List {
+                Section {
+                    Text(verbatim: target.host.name).font(.headline)
+                    Text(verbatim: veyAddress(target.host))
+                        .font(.system(.subheadline, design: .monospaced)).textSelection(.enabled)
+                }.listRowBackground(palette.surface)
+                if current {
+                    Section {
+                        if let fingerprint = target.fingerprint {
+                            Text(verbatim: fingerprint)
+                                .font(.system(.subheadline, design: .monospaced))
+                                .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                        } else {
+                            Text(model.tr("Verify the fingerprint on the first connection.",
+                                          "При первом подключении потребуется сверить отпечаток."))
+                        }
+                    } header: {
+                        Text(model.tr("Host key fingerprint", "Отпечаток ключа сервера"))
+                    }.listRowBackground(palette.surface)
+                    Section {
+                        if target.saved {
+                            Button(role: .destructive) { confirming = true } label: {
+                                Label(model.tr("Forget credentials", "Забыть данные входа"), systemImage: "key")
+                            }
+                            .confirmationDialog(model.tr("Forget credentials?", "Забыть данные входа?"),
+                                                isPresented: $confirming, titleVisibility: .visible) {
+                                Button(model.tr("Forget", "Забыть"), role: .destructive) {
+                                    var args = target.host.profile
+                                    args["shared"] = target.shared
+                                    model.call("forgetCredentials", args) { _ in dismiss() }
+                                }
+                                Button(model.tr("Cancel", "Отмена"), role: .cancel) {}
+                            } message: { Text(veyAddress(target.host) + "\n\n" + effect) }
+                        } else {
+                            Text(model.tr("No credentials saved on this device.", "На устройстве нет сохранённых данных входа."))
+                        }
+                    } header: {
+                        Text(model.tr("Sign-in", "Вход"))
+                    } footer: {
+                        if target.saved { Text(effect) }
+                    }.listRowBackground(palette.surface)
+                } else {
+                    Text(model.tr("The server or sync settings changed. Close this sheet and reopen it.",
+                                  "Профиль или настройки синхронизации изменились. Откройте сведения заново."))
+                        .listRowBackground(palette.surface)
+                }
+            }
+            .listStyle(.insetGrouped)
+            .modifier(VeyListBackground(palette: palette))
+            .navigationTitle(model.tr("SSH access", "Доступ по SSH"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    if model.busy { ProgressView() }
+                    else { Button(model.tr("Done", "Готово")) { dismiss() } }
+                }
+            }
+        }
+        .navigationViewStyle(.stack)
+        .tint(palette.accent)
+        .preferredColorScheme(model.dark ? .dark : .light)
+        .disabled(model.busy)
+        .interactiveDismissDisabled(model.busy)
+        .alert(model.tr("VeyShell error", "Ошибка VeyShell"),
+               isPresented: Binding(get: { model.error != nil }, set: { if !$0 { model.error = nil } })) {
+            Button("OK") { model.error = nil }
+        } message: { Text(model.error ?? "") }
     }
 }
 
