@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:path_provider/path_provider.dart';
 import 'models.dart';
+import 'routes.dart';
 import 'vault.dart';
 export 'models.dart' show LibraryError;
 
@@ -112,6 +113,56 @@ class HostLibrary extends ChangeNotifier {
     : _local = local ?? DeviceStore(),
       _transport = transport ?? SyncTransport();
   Map<String, _Entry> _entries = {};
+  Map<String, RouteSpec> _routes = {};
+
+  RouteSpec routeFor(Host host) {
+    final actual = _entries[host.id]?.host;
+    if (!_ready || actual == null || !actual.sameEndpoint(host)) {
+      throw const LibraryError('staleEditor');
+    }
+    return _routes[host.id] ?? RouteSpec.direct;
+  }
+
+  /// Follow only previously verified jump profiles. Reject loops and changes
+  /// before any network call. The last entry is the final SSH destination.
+  List<({Host host, RouteSpec route, Credentials login})> routeChain(
+    Host host, {
+    RouteSpec? replacing,
+  }) {
+    final hops = <({Host host, RouteSpec route, Credentials login})>[];
+    final seen = <String>{};
+    var h = host;
+    while (true) {
+      if (!seen.add(h.id) || seen.length > 6)
+        throw const LibraryError('routeLoop');
+      final stored = routeFor(h);
+      final route = hops.isEmpty ? replacing ?? stored : stored;
+      if (!route.valid) throw const LibraryError('route');
+      final login = _entries[h.id]!.credentials;
+      if (hops.isNotEmpty && login.empty) throw const LibraryError('jumpLogin');
+      hops.add((host: h, route: route, login: login));
+      if (route.kind != RouteKind.jump) return hops.reversed.toList();
+      final next = _entries[route.jumpId]?.host;
+      if (next == null || !route.matches(next))
+        throw const LibraryError('route');
+      h = next;
+    }
+  }
+
+  Future<void> saveRoute(
+    Host host,
+    RouteSpec value, {
+    required RouteSpec expected,
+  }) => _run(() async {
+    if (!identical(_entries[host.id]?.host, host) ||
+        !identical(routeFor(host), expected)) {
+      throw const LibraryError('staleEditor');
+    }
+    routeChain(host, replacing: value);
+    final next = {..._routes, host.id: value};
+    if (value.kind == RouteKind.direct) next.remove(host.id);
+    await _commit(_entries, _code, revision, dirty, routes: next);
+  });
   String? _code;
   String? _preparedOwner;
   bool _revoked = false;
@@ -217,10 +268,14 @@ class HostLibrary extends ChangeNotifier {
   Future<void> load() => _run(() async {
     final data = await _local.read();
     final records = <String, _Entry>{};
+    final routes = <String, RouteSpec>{};
     if (data != null) {
       if (data['schema'] != 1) throw const LibraryError('storage');
       for (final item in data['entries'] as List) {
         final h = Host.fromProfile(item).copyWith(fingerprint: item['pin']);
+        if (item['localRoute'] != null) {
+          routes[h.id] = RouteSpec.fromLocal(item['localRoute']);
+        }
         if (records.containsKey(h.id)) throw const LibraryError('storage');
         records[h.id] = (
           host: h,
@@ -236,6 +291,7 @@ class HostLibrary extends ChangeNotifier {
     final storedCode = data?['code'] as String?;
     if (storedCode != null) recoveryHost(storedCode);
     _entries = records;
+    _routes = routes;
     _code = storedCode;
     _preparedOwner = null;
     _revoked = deviceTag != null && data?['revoked'] == true;
@@ -288,7 +344,17 @@ class HostLibrary extends ChangeNotifier {
     bool? accessLost,
     bool reset = false,
     bool schedule = false,
+    Map<String, RouteSpec>? routes,
   }) async {
+    final nextRoutes = <String, RouteSpec>{
+      for (final item in (routes ?? _routes).entries)
+        if (entries.containsKey(item.key))
+          item.key:
+              _entries[item.key]?.host.sameEndpoint(entries[item.key]!.host) ==
+                  true
+              ? item.value
+              : RouteSpec.stale,
+    };
     final previous = code != null ? null : detach ?? _detachedId;
     final disconnected =
         code != null && code == _code && (accessLost ?? revoked);
@@ -337,10 +403,13 @@ class HostLibrary extends ChangeNotifier {
             'password': e.credentials.password,
             'privateKey': e.credentials.privateKey,
             'passphrase': e.credentials.passphrase,
+            if (nextRoutes[e.host.id] case final route?)
+              'localRoute': route.localFields(),
           },
       ],
     });
     _entries = entries;
+    _routes = nextRoutes;
     _generation++;
     _palette = settings.palette;
     _appearance = settings.appearance;

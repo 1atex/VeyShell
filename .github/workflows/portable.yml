@@ -5,7 +5,7 @@ on:
       ios_runner:
         description: macOS host for building the iOS app and simulator
         type: choice
-        default: macos-15-intel
+        default: macos-26
         options:
           - macos-15-intel
           - macos-26
@@ -30,8 +30,8 @@ jobs:
       matrix:
         include:
           - platform: ios
-            # Keep device builds on the Intel queue when ARM capacity is scarce.
-            os: ${{ inputs.ios_runner || 'macos-15-intel' }}
+            # Use Apple Silicon for simulator checks. Intel remains a manual fallback.
+            os: ${{ inputs.ios_runner || 'macos-26' }}
           - platform: linux
             os: ubuntu-22.04
           - platform: android

@@ -11,6 +11,21 @@ import asyncssh
 
 
 async def echo(process):
+    if process.command:
+        # Fixed test responses only. Never pass a request to a shell.
+        if process.command == 'test-input':
+            process.stdout.write(await process.stdin.read())
+            process.stderr.write(b'notice')
+            process.exit(7)
+        elif process.command == 'test-output':
+            process.stdout.write(b'a' * 8192)
+            process.exit(0)
+        elif process.command == 'test-delay':
+            await asyncio.sleep(.8)
+            process.exit(0)
+        else:
+            process.exit(1)
+        return
     process.stdout.write("Привет\n".encode())
     while True:
         try:
@@ -18,7 +33,7 @@ async def echo(process):
         except asyncssh.TerminalSizeChanged as event:
             process.stdout.write(f"size={event.width}x{event.height}\n".encode())
             continue
-        if not block:
+        if not block or block == b'fixture-close-pty\r':
             break
         process.stdout.write(b"echo=" + block)
     process.exit(0)

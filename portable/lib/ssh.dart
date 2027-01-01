@@ -9,6 +9,10 @@ import 'package:dartssh2/dartssh2.dart';
 import 'package:xterm/xterm.dart';
 
 import 'models.dart';
+import 'library.dart' show HostLibrary;
+import 'routes.dart';
+import 'commands.dart';
+export 'commands.dart' show CommandResult;
 
 /// No server-controlled prompt, file path, or credential reaches the error UI.
 enum SshFailure implements Exception {
@@ -27,6 +31,19 @@ enum SshFailure implements Exception {
     'Check the private key and passphrase',
     'Проверьте закрытый ключ и пароль к нему',
   ),
+  route(
+    'Check the local route and trusted jump hosts. No direct fallback.',
+    'Проверьте маршрут и доверенные промежуточные серверы. Подключение напрямую отключено.',
+  ),
+  proxy('Proxy connection failed', 'Не удалось подключиться через прокси'),
+  proxyAuth(
+    'Check proxy login and password',
+    'Проверьте логин и пароль прокси',
+  ),
+  jumpAuth(
+    'Check the saved login and key on the jump host',
+    'Проверьте сохранённые данные входа и ключ промежуточного сервера',
+  ),
   auth('Authentication failed', 'Ошибка аутентификации'),
   shell('Cannot start the shell', 'Не удалось запустить оболочку'),
   sftp('SFTP operation failed', 'Ошибка операции SFTP'),
@@ -37,10 +54,7 @@ enum SshFailure implements Exception {
     'Invalid file or folder name',
     'Недопустимое имя файла или папки',
   ),
-  tooLarge(
-    'File too large for mobile export (32 MiB)',
-    'Файл слишком большой для экспорта (32 МиБ)',
-  ),
+  tooLarge('Exceeds in-memory read limit', 'Превышен лимит чтения в память'),
   incomplete('File transfer incomplete', 'Файл передан не полностью');
 
   const SshFailure(this._en, this._ru);
@@ -147,9 +161,96 @@ bool isPasswordChallenge(SSHUserInfoRequest request, String user) {
       RegExp(r'^[A-Za-z0-9._-]+:$').hasMatch(text.substring(prefix.length));
 }
 
+enum TunnelKind { local, remote, dynamic }
+
+class ActiveTunnel {
+  final TunnelKind kind;
+  final SSHPortForward handle;
+  final String host;
+  final int target;
+  ActiveTunnel(this.kind, this.handle, this.host, this.target);
+}
+
 /// One PTY and one lazy SFTP channel per SSH connection. Never reconnect
 /// automatically, especially when an operation may already have taken effect.
 class SshSession {
+  HostLibrary? routes;
+  final _transports = <SSHClient>[];
+  final _forwards = <ActiveTunnel>[];
+  List<ActiveTunnel> get tunnels => List.unmodifiable(_forwards);
+
+  Future<ActiveTunnel> startTunnel(
+    TunnelKind kind,
+    int port,
+    String host,
+    int target,
+  ) async {
+    final client = _client;
+    if (!connected || client == null) throw SshFailure.disconnected;
+    if (!routePortValid(port) ||
+        (kind != TunnelKind.dynamic &&
+            (!routeHostValid(host) || !routePortValid(target)))) {
+      throw const LibraryError('invalid');
+    }
+    const bind = '127.0.0.1';
+    final pending = switch (kind) {
+      TunnelKind.local => client.forwardLocalPort(
+        host,
+        target,
+        bindHost: bind,
+        bindPort: port,
+      ),
+      TunnelKind.remote => client.forwardRemotePort(
+        host,
+        target,
+        bindHost: bind,
+        bindPort: port,
+      ),
+      TunnelKind.dynamic => client.forwardDynamic(
+        bindHost: bind,
+        bindPort: port,
+      ),
+    };
+    final handle = await pending.timeout(
+      _ioTimeout,
+      onTimeout: () {
+        pending.then((f) => f.close()).ignore();
+        throw SshFailure.timeout;
+      },
+    );
+    if (!connected || handle.isClosed) {
+      handle.close().ignore();
+      throw SshFailure.disconnected;
+    }
+    final opened = ActiveTunnel(kind, handle, host, target);
+    _forwards.add(opened);
+    handle.done.whenComplete(() => _forwards.remove(opened)).ignore();
+    return opened;
+  }
+
+  Future<CommandResult> execute(
+    String command, {
+    Duration timeout = const Duration(seconds: 15),
+    int limit = 131072,
+    String? input,
+  }) async {
+    final client = _client;
+    if (!connected || client == null || fileOnly) throw SshFailure.disconnected;
+    try {
+      return await executeChannel(
+        client,
+        command,
+        timeout: timeout,
+        limit: limit,
+        input: input,
+      );
+    } on TimeoutException {
+      throw SshFailure.timeout;
+    } catch (_) {
+      throw connected ? SshFailure.shell : SshFailure.disconnected;
+    }
+  }
+
   final terminal = Terminal(maxLines: 2000);
   final _done = Completer<void>();
   SSHClient? _client;
@@ -158,7 +259,12 @@ class SshSession {
   bool _started = false;
 
   Future<void> get done => _done.future;
-  bool get connected => _pty != null && !_done.isCompleted;
+  bool allowFileOnly = false;
+  void Function()? onShellClosed;
+  bool _sftpFirst = false;
+  bool _openingShell = false;
+  bool get fileOnly => _sftpFirst && _pty == null;
+  bool get connected => (_pty != null || _sftpFirst) && !_done.isCompleted;
 
   void _checkOpen() {
     if (_done.isCompleted) throw SshFailure.disconnected;
@@ -172,19 +278,174 @@ class SshSession {
     _checkOpen();
     if (_started) throw StateError('Create a new session to reconnect.');
     _started = true;
-    SshFailure? refused;
     var stage = SshFailure.network;
+    try {
+      _client = await _dial(host, credentials, confirmHostKey);
+      _checkOpen();
+      if (allowFileOnly) {
+        // A server can accept a PTY request yet immediately reject the
+        // shell (ForceCommand internal-sftp). Don't request one at all.
+        stage = SshFailure.sftp;
+        _sftpFirst = true;
+        await _files<void>((_) async {});
+      } else {
+        stage = SshFailure.shell;
+        await openShell();
+      }
+    } catch (error) {
+      close();
+      if (error is LibraryError) {
+        throw error.code == 'jumpLogin'
+            ? SshFailure.jumpAuth
+            : SshFailure.route;
+      }
+      if (error is SshFailure) rethrow;
+      if (error is TimeoutException) throw SshFailure.timeout;
+      if (error is SSHAuthFailError) throw SshFailure.auth;
+      throw stage;
+    }
+  }
+
+  /// An SFTP-first connection may opt into a shell later, using the
+  /// existing, authenticated transport. A refusal keeps SFTP usable.
+  Future<void> openShell() async {
+    _checkOpen();
+    final client = _client;
+    if (client == null) throw SshFailure.disconnected;
+    if (_pty != null) return;
+    if (_openingShell) throw SshFailure.shell;
+    _openingShell = true;
+    try {
+      final pending = client.shell(
+        pty: SSHPtyConfig(
+          width: terminal.viewWidth,
+          height: terminal.viewHeight,
+        ),
+      );
+      final shell = await pending.timeout(
+        _ioTimeout,
+        onTimeout: () {
+          pending.then<void>((lateShell) => lateShell.close()).ignore();
+          throw SshFailure.timeout;
+        },
+      );
+      _checkOpen();
+      _pty = shell;
+      terminal.onOutput = send;
+      terminal.onResize = (cols, rows, width, height) {
+        if (_pty == shell && cols > 0 && rows > 0) {
+          shell.resizeTerminal(cols, rows, width, height);
+        }
+      };
+      shell.resizeTerminal(terminal.viewWidth, terminal.viewHeight);
+      void ended() {
+        if (_pty != shell) return;
+        if (!_sftpFirst) {
+          close();
+          return;
+        }
+        terminal.onResize = null;
+        terminal.onOutput = null;
+        _pty = null;
+        shell.close();
+        onShellClosed?.call();
+      }
+
+      var streamsLeft = 2;
+      for (final stream in [shell.stdout, shell.stderr]) {
+        const Utf8Decoder(allowMalformed: true)
+            .bind(stream)
+            .listen(
+              (text) {
+                if (_pty == shell) terminal.write(text);
+              },
+              onError: (Object _) => ended(),
+              onDone: () {
+                if (--streamsLeft == 0) ended();
+              },
+            );
+      }
+    } on SshFailure {
+      rethrow;
+    } catch (_) {
+      throw SshFailure.shell;
+    } finally {
+      _openingShell = false;
+    }
+  }
+
+  Future<SSHClient> _dial(
+    Host host,
+    Credentials credentials,
+    Future<bool> Function(String) confirm,
+  ) async {
+    final book = routes;
+    if (book == null) {
+      return _login(host, credentials, confirm, null, RouteSpec.direct);
+    }
+    final chain = book.routeChain(host);
+    SSHClient? previous;
+    for (final hop in chain) {
+      _checkOpen();
+      if (!identical(book.routeFor(hop.host), hop.route) ||
+          !book.hosts.contains(hop.host)) {
+        throw SshFailure.route;
+      }
+      if (hop.host.id == host.id) {
+        return _login(host, credentials, confirm, previous, hop.route);
+      }
+      try {
+        previous = await _login(
+          hop.host,
+          hop.login,
+          (_) async => false,
+          previous,
+          hop.route,
+        );
+      } on SSHAuthFailError {
+        throw SshFailure.jumpAuth;
+      }
+    }
+    throw SshFailure.route;
+  }
+
+  Future<SSHClient> _login(
+    Host host,
+    Credentials credentials,
+    Future<bool> Function(String) confirmHostKey,
+    SSHClient? hop,
+    RouteSpec via,
+  ) async {
+    SshFailure? refused;
     SSHSocket? socket;
     try {
       final keys = credentials.privateKey.trim().isEmpty
           ? null
           : await _decodeKeys(credentials.privateKey, credentials.passphrase);
       _checkOpen();
-      socket = await SSHSocket.connect(
-        host.host,
-        host.port,
-        timeout: const Duration(seconds: 15),
-      );
+      if (hop != null) {
+        socket = await hop
+            .forwardLocal(host.host, host.port)
+            .timeout(_ioTimeout);
+      } else if (via.kind == RouteKind.direct) {
+        socket = await SSHSocket.connect(
+          host.host,
+          host.port,
+          timeout: const Duration(seconds: 15),
+        );
+      } else {
+        try {
+          socket = await proxySocket(
+            via,
+            host,
+            cancelled: () => _done.isCompleted,
+          );
+        } on ProxyFailure catch (e) {
+          throw e.auth ? SshFailure.proxyAuth : SshFailure.proxy;
+        } catch (_) {
+          throw SshFailure.proxy;
+        }
+      }
       _checkOpen();
       String? password = credentials.password.isEmpty
           ? null
@@ -196,7 +457,7 @@ class SshSession {
         return value;
       }
 
-      final client = _client = SSHClient(
+      final client = SSHClient(
         socket,
         username: host.user,
         algorithms: const SSHAlgorithms(
@@ -238,56 +499,22 @@ class SshSession {
           }
         },
       );
+      _transports.add(client);
+      socket = null;
       client.done.then<void>((_) => close(), onError: (Object _) => close());
       await client.authenticated;
       password = null;
       _checkOpen();
-      stage = SshFailure.shell;
-      final shell = await client
-          .shell(
-            pty: SSHPtyConfig(
-              width: terminal.viewWidth,
-              height: terminal.viewHeight,
-            ),
-          )
-          .timeout(_ioTimeout);
-      _checkOpen();
-      _pty = shell;
-      terminal.onOutput = send;
-      terminal.onResize = (cols, rows, width, height) {
-        if (connected && cols > 0 && rows > 0) {
-          shell.resizeTerminal(cols, rows, width, height);
-        }
-      };
-      // The window may have changed size while waiting for the PTY.
-      shell.resizeTerminal(terminal.viewWidth, terminal.viewHeight);
-      var streamsLeft = 2;
-      for (final stream in [shell.stdout, shell.stderr]) {
-        const Utf8Decoder(allowMalformed: true)
-            .bind(stream)
-            .listen(
-              (text) {
-                if (connected) terminal.write(text);
-              },
-              onError: (Object _) => close(),
-              onDone: () {
-                if (--streamsLeft == 0) close();
-              },
-            );
-      }
-    } catch (error) {
-      if (_client == null) socket?.destroy();
-      close();
+      return client;
+    } catch (_) {
+      socket?.destroy();
       if (refused != null) throw refused!;
-      if (error is SshFailure) rethrow;
-      if (error is TimeoutException) throw SshFailure.timeout;
-      if (error is SSHAuthFailError) throw SshFailure.auth;
-      throw stage;
+      rethrow;
     }
   }
 
   void send(String raw) {
-    if (connected && raw.isNotEmpty) _pty!.write(utf8.encode(raw));
+    if (connected && raw.isNotEmpty) _pty?.write(utf8.encode(raw));
   }
 
   void close() {
@@ -297,7 +524,14 @@ class SshSession {
     terminal.onOutput = null;
     _pty = null;
     _sftp = null;
-    _client?.close().ignore();
+    for (final tunnel in _forwards.toList()) {
+      tunnel.handle.close().ignore();
+    }
+    _forwards.clear();
+    for (final client in _transports.reversed) {
+      client.close().ignore();
+    }
+    _transports.clear();
     _client = null;
   }
 
@@ -383,9 +617,12 @@ class SshSession {
   Future<void> uploadStream(
     Stream<List<int>> stream,
     int expected,
-    String remote,
-  ) => _files((sftp) async {
+    String remote, {
+    Future<void> Function(int done, int total)? progress,
+    void Function()? committing,
+  }) => _files((sftp) async {
     if (expected < 0) throw SshFailure.incomplete;
+    await progress?.call(0, expected);
     await _requireMissing(sftp, remote);
     final random = Random.secure();
     final suffix = base64Url.encode(
@@ -416,15 +653,27 @@ class SshSession {
               .writeBytes(Uint8List.fromList(chunk), offset: offset)
               .timeout(_ioTimeout);
           offset += chunk.length;
+          await progress?.call(offset, expected);
         }
         if (offset != expected) throw SshFailure.incomplete;
+        if ((await file.stat().timeout(_ioTimeout)).size != offset) {
+          throw SshFailure.incomplete;
+        }
       } finally {
         await file.close().timeout(_ioTimeout);
       }
       await _requireMissing(sftp, remote);
+      // Cancellation is only accepted before the final no-replace rename.
+      await progress?.call(expected, expected);
+      committing?.call();
       await sftp.rename(temp, remote).timeout(_ioTimeout);
     } catch (_) {
-      sftp.remove(temp).ignore();
+      try {
+        await sftp.remove(temp).timeout(_ioTimeout);
+      } catch (_) {
+        // A dead transport cannot clean up the private .part file. Never
+        // retry a delete against a different, reconnected server.
+      }
       rethrow;
     }
   });
@@ -450,8 +699,8 @@ class SshSession {
     }
   });
 
-  /// Native mobile save dialogs require the whole buffer. Cap the transfer
-  /// both before starting and while streaming, independent of server metadata.
+  /// For bounded in-memory consumers only. Mobile file export uses
+  /// [readDownload] and never constructs a whole-file byte array.
   Future<Uint8List> downloadBytes(
     String remote, {
     int limit = 32 * 1024 * 1024,
@@ -486,6 +735,80 @@ class SshSession {
       await file.close().timeout(_ioTimeout);
     }
   }
+
+  /// Download from one open file handle. Reject a stale directory entry,
+  /// a changed file during the read, or any mismatch at the resume boundary.
+  Future<void> readDownload(
+    String path, {
+    required int offset,
+    required int? expectedSize,
+    required int? expectedModified,
+    required Uint8List first,
+    required Uint8List last,
+    required Future<void> Function(int size, int? modified) opened,
+    required Future<void> Function(Uint8List bytes) consume,
+  }) => _files((sftp) async {
+    final remote = _absolute(path);
+    final item = await sftp.stat(remote, followLink: false).timeout(_ioTimeout);
+    if (item.isSymbolicLink || (item.mode != null && !item.isFile)) {
+      throw SshFailure.invalidPath;
+    }
+    final file = await sftp.open(remote).timeout(_ioTimeout);
+    try {
+      final before = await file.stat().timeout(_ioTimeout);
+      final size = before.size;
+      if (before.mode != null && !before.isFile) throw SshFailure.invalidPath;
+      if (size == null ||
+          offset < 0 ||
+          size < offset ||
+          (expectedSize != null && size != expectedSize) ||
+          (expectedModified != null && before.modifyTime != expectedModified)) {
+        throw SshFailure.incomplete;
+      }
+      if (offset != 0) {
+        if (expectedSize == null ||
+            expectedModified == null ||
+            first.length != min(65536, offset) ||
+            last.length != first.length) {
+          throw SshFailure.incomplete;
+        }
+        Future<void> compare(int skip, Uint8List expected) async {
+          final bytes = await file
+              .readBytes(offset: skip, length: expected.length)
+              .timeout(_ioTimeout);
+          if (bytes.length != expected.length) throw SshFailure.incomplete;
+          for (int i = 0; i < bytes.length; i++) {
+            if (bytes[i] != expected[i]) throw SshFailure.incomplete;
+          }
+        }
+
+        await compare(0, first);
+        if (offset > first.length) await compare(offset - last.length, last);
+      }
+      await opened(size, before.modifyTime);
+      var received = offset;
+      await for (final bytes
+          in file
+              .read(
+                offset: offset,
+                length: size - offset,
+                maxPendingRequests: 16,
+              )
+              .timeout(_ioTimeout)) {
+        _checkOpen();
+        received += bytes.length;
+        if (received > size) throw SshFailure.incomplete;
+        await consume(bytes);
+      }
+      final after = await file.stat().timeout(_ioTimeout);
+      if (received != size ||
+          after.size != size ||
+          after.modifyTime != before.modifyTime)
+        throw SshFailure.incomplete;
+    } finally {
+      await file.close().timeout(_ioTimeout);
+    }
+  });
 }
 
 Future<void> _requireMissing(SftpClient sftp, String path) async {

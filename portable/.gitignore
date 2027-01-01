@@ -9,6 +9,8 @@ ios/
 linux/
 *.jks
 *.keystore
+*.p12
+*.dpapi
 *.mobileprovision
 *.ipa
 *.apk

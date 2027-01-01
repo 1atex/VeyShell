@@ -849,6 +849,11 @@ struct VeyHome: View {
         }
         filesButton(host)
         Button {
+            model.call("route", host.profile)
+        } label: {
+            Label(model.tr("Proxy & jump hosts", "Прокси и переходы SSH"), systemImage: "point.3.connected.trianglepath.dotted")
+        }
+        Button {
             model.call("hostAccess", host.profile) { result in
                 guard let info = result as? [String: Any], let saved = info["saved"] as? Bool,
                       let shared = info["shared"] as? Bool else {

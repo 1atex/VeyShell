@@ -115,6 +115,9 @@ extension _AppleHome on _HomeState {
         throw const LibraryError('selfHost');
       }
       switch (call.method) {
+        case 'route':
+          _route(book.appleHost(a));
+          break;
         case 'connect':
           await _connect(book.appleHost(a), a['sftp'] == true);
           break;
@@ -123,7 +126,7 @@ extension _AppleHome on _HomeState {
           if (!sessions.containsKey(host.id) || !_offline(host.id)) {
             throw const LibraryError('staleEditor');
           }
-          _show(host.id, false);
+          _show(host.id, fileTabs.contains(host.id));
           break;
         case 'hostAccess':
           return await book.appleAccess(a);

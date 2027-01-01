@@ -70,10 +70,14 @@ class Workspace extends StatefulWidget {
     required this.files,
     required this.toggle,
     required this.disconnect,
+    this.tool,
+    this.opening = false,
   });
   final SshSession session;
   final Host host;
   final bool files;
+  final bool opening;
+  final ValueChanged<String>? tool;
   final VoidCallback toggle, disconnect;
 
   @override
@@ -81,6 +85,92 @@ class Workspace extends StatefulWidget {
 }
 
 class _WorkspaceState extends State<Workspace> {
+  Future<void> tools() async {
+    view.currentState?.closeKeyboard();
+    FocusScope.of(context).unfocus();
+    final t = context.tr;
+    final choice = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      useSafeArea: true,
+      isScrollControlled: true,
+      builder: (c) => SafeArea(
+        child: SingleChildScrollView(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 18),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                ListTile(
+                  title: Text(
+                    widget.host.name,
+                    style: Theme.of(c).textTheme.titleLarge,
+                  ),
+                  subtitle: Text(address(widget.host)),
+                ),
+                const SizedBox(height: 8),
+                for (final (id, icon, title, detail) in [
+                  (
+                    'monitor',
+                    Icons.monitor_heart_outlined,
+                    t('Overview', 'Обзор'),
+                    t(
+                      'Resources, services, containers and logs',
+                      'Ресурсы, службы, контейнеры и журналы',
+                    ),
+                  ),
+                  (
+                    'commands',
+                    Icons.terminal,
+                    t('Commands', 'Команды'),
+                    t(
+                      'Snippets and selected SSH sessions',
+                      'Сниппеты и выбранные SSH-сессии',
+                    ),
+                  ),
+                  (
+                    'tunnels',
+                    Icons.swap_horiz_rounded,
+                    t('SSH tunnels', 'SSH-туннели'),
+                    t(
+                      'Forward ports or start a local SOCKS proxy',
+                      'Проброс портов и локальный SOCKS-прокси',
+                    ),
+                  ),
+                  (
+                    'agent',
+                    Icons.auto_awesome_outlined,
+                    t('Desktop agent', 'Агент на ПК'),
+                    t(
+                      'Review a Codex proposal before running it',
+                      'Проверить предложение Codex перед запуском',
+                    ),
+                  ),
+                ])
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 6),
+                    child: Material(
+                      color: c.colors.surfaceContainerHigh,
+                      borderRadius: BorderRadius.circular(20),
+                      clipBehavior: Clip.antiAlias,
+                      child: ListTile(
+                        leading: Icon(icon, color: c.colors.primary),
+                        title: Text(title),
+                        subtitle: Text(detail),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: () => Navigator.pop(c, id),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    if (mounted && choice != null) widget.tool?.call(choice);
+  }
+
   final view = GlobalKey<TerminalViewState>();
   final controller = TerminalController();
 
@@ -148,8 +238,8 @@ class _WorkspaceState extends State<Workspace> {
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (c, box) {
-      final wide = box.maxWidth >= 790;
-      final showFiles = widget.files;
+      final wide = box.maxWidth >= 790 && !widget.session.fileOnly;
+      final showFiles = widget.files || widget.session.fileOnly;
       final visible = wide || !showFiles;
       final mobile = Platform.isIOS || Platform.isAndroid;
       final short = box.maxHeight < 218;
@@ -231,19 +321,30 @@ class _WorkspaceState extends State<Workspace> {
                       icon: const Icon(Icons.content_paste),
                     ),
                   ],
-                  FilledButton.tonalIcon(
-                    onPressed: () {
-                      if (!wide && !widget.files)
-                        view.currentState?.closeKeyboard();
-                      widget.toggle();
-                    },
-                    icon: Icon(
-                      widget.files ? Icons.terminal : Icons.folder_outlined,
+                  if (widget.tool != null && !widget.session.fileOnly)
+                    IconButton.filledTonal(
+                      tooltip: t('Server tools', 'Инструменты сервера'),
+                      onPressed: tools,
+                      icon: const Icon(Icons.grid_view_rounded),
                     ),
+                  FilledButton.tonalIcon(
+                    onPressed: widget.opening
+                        ? null
+                        : () {
+                            if (!wide && !widget.files)
+                              view.currentState?.closeKeyboard();
+                            widget.toggle();
+                          },
+                    icon: widget.opening
+                        ? const SizedBox.square(
+                            dimension: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : Icon(
+                            showFiles ? Icons.terminal : Icons.folder_outlined,
+                          ),
                     label: Text(
-                      widget.files
-                          ? (wide ? t('Hide', 'Скрыть') : 'SSH')
-                          : 'SFTP',
+                      showFiles ? (wide ? t('Hide', 'Скрыть') : 'SSH') : 'SFTP',
                     ),
                   ),
                   PopupMenuButton<String>(
@@ -285,7 +386,7 @@ class _WorkspaceState extends State<Workspace> {
                   if (showFiles)
                     SizedBox(
                       width: wide ? 320 : box.maxWidth - 10,
-                      child: FilesPane(widget.session),
+                      child: FilesPane(widget.session, host: widget.host),
                     ),
                 ],
               ),

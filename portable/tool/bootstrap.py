@@ -107,13 +107,14 @@ def ios(base):
 
   func didInitializeImplicitFlutterEngine(""")
     replace(delegate, "  private var privacyCover: UIView?",
-            "  private var veyModel: VeyModel?\n  private var privacyCover: UIView?")
+            "  private var veyModel: VeyModel?\n  private var veyExport: VeyExport?\n  private var privacyCover: UIView?")
     register = "GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)"
     replace(delegate, register, register +
-            "\n    veyModel = VeyModel(messenger: engineBridge.applicationRegistrar.messenger())")
+            "\n    veyModel = VeyModel(messenger: engineBridge.applicationRegistrar.messenger())"
+            "\n    veyExport = VeyExport(messenger: engineBridge.applicationRegistrar.messenger())")
     # Compile native sources in the template's existing target. No pbxproj UUIDs.
     with delegate.open("a", encoding="utf-8") as output:
-        for source in ("Bridge", "Home", "Sync", "Scanner"):
+        for source in ("Bridge", "Home", "Sync", "Scanner", "Export"):
             code = (ROOT / "apple" / (source + ".swift")).read_text(encoding="utf-8")
             output.write(f'\n#sourceLocation(file: "{source}.swift", line: 1)\n{code}\n#sourceLocation()\n')
 

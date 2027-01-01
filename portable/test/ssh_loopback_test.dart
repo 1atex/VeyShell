@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -5,6 +6,7 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:veyshell/models.dart';
 import 'package:veyshell/ssh.dart';
+import 'package:veyshell/transfer.dart';
 import 'package:veyshell/library.dart';
 import 'vault_test.dart' show Memory, Remote;
 
@@ -99,6 +101,23 @@ void main() {
       await waitForText('size=92x26');
       session.send('hello\r');
       await waitForText('echo=hello');
+      final result = await session.execute(
+        'test-input',
+        input: 'Привет из stdin',
+      );
+      expect(result.stdout, 'Привет из stdin');
+      expect(result.stderr, 'notice');
+      expect(result.exitCode, 7);
+      final bounded = await session.execute('test-output', limit: 32);
+      expect(bounded.stdout.length, 32);
+      expect(bounded.truncated, isTrue);
+      await expectLater(
+        session.execute(
+          'test-delay',
+          timeout: const Duration(milliseconds: 150),
+        ),
+        throwsA(SshFailure.timeout),
+      );
 
       final local = await Directory.systemTemp.createTemp('loopback-');
       addTearDown(() => local.delete(recursive: true));
@@ -136,11 +155,54 @@ void main() {
       await session.download('/папка/b', copy);
       expect(await copy.readAsBytes(), orderedEquals(bytes));
       expect(await session.downloadBytes('/папка/b'), orderedEquals(bytes));
+      final entry = (await session.list('/папка')).single;
+      final partial = await PendingDownload.start(session, entry, cache: local);
+      final first = TransferControl(entry.name, TransferStage.receiving);
+      first.addListener(() {
+        if (first.done > 0) first.detach();
+      });
+      await expectLater(
+        partial.receive(session, first),
+        throwsA(SshFailure.incomplete),
+      );
+      expect(partial.received, inInclusiveRange(1, bytes.length - 1));
+      final next = TransferControl(entry.name, TransferStage.receiving);
+      await partial.receive(session, next);
+      expect(partial.ready, isTrue);
+      await partial.verify(next);
+      expect(await partial.file.readAsBytes(), orderedEquals(bytes));
+      await partial.discard();
+      expect(await partial.folder.exists(), isFalse);
+      await expectLater(
+        session.readDownload(
+          entry.path,
+          offset: 10000,
+          expectedSize: bytes.length,
+          expectedModified: entry.modified!.millisecondsSinceEpoch ~/ 1000,
+          first: Uint8List(10000),
+          last: Uint8List(10000),
+          opened: (_, _) async => fail('Accepted a stale partial file'),
+          consume: (_) async => fail('Downloaded before checking prefix'),
+        ),
+        throwsA(SshFailure.incomplete),
+      );
+      await expectLater(
+        session.uploadStream(
+          Stream.value(bytes),
+          bytes.length,
+          '/папка/cancelled',
+          progress: (n, _) async {
+            if (n > 0) throw SshFailure.incomplete;
+          },
+        ),
+        throwsA(SshFailure.incomplete),
+      );
+      expect((await session.list('/папка')).single.path, entry.path);
       session.send('still-open\r');
       await waitForText('echo=still-open');
       session.close();
       await session.done;
-      final keyed = SshSession();
+      final keyed = SshSession()..allowFileOnly = true;
       addTearDown(keyed.close);
       await sourceBook.save(
         host(pin),
@@ -157,6 +219,16 @@ void main() {
         confirmHostKey: unexpected,
       );
       expect(keyed.connected, isTrue);
+      expect(keyed.fileOnly, isTrue);
+      expect(await keyed.home(), '/');
+      await keyed.openShell();
+      expect(keyed.fileOnly, isFalse);
+      final closed = Completer<void>();
+      keyed.onShellClosed = () => closed.complete();
+      keyed.send('fixture-close-pty\r');
+      await closed.future.timeout(const Duration(seconds: 5));
+      expect(keyed.fileOnly, isTrue);
+      expect(await keyed.home(), '/');
     },
     skip: !env.containsKey('VEY_FIXTURE_PORT'),
     timeout: const Timeout(Duration(seconds: 90)),

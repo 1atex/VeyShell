@@ -12,6 +12,10 @@ import 'library.dart';
 import 'models.dart';
 import 'picker.dart';
 import 'ssh.dart';
+import 'transfer.dart';
+import 'ui/monitor.dart';
+import 'ui/routes.dart';
+import 'ui/operations.dart';
 import 'ui/appearance.dart';
 import 'ui/disconnected.dart';
 import 'ui/editor.dart';
@@ -30,6 +34,13 @@ Future<void> main() async {
     await cleanPickerCache().timeout(const Duration(seconds: 3));
   } catch (_) {
     // The per-operation cleanup runs again at the end of each selection.
+  }
+  if (Platform.isIOS || Platform.isAndroid) {
+    try {
+      await prepareTransferCache();
+    } catch (_) {
+      // The first download retries cache initialization.
+    }
   }
   runApp(VeyShell(library: HostLibrary()));
 }
@@ -151,6 +162,68 @@ class _HomeState extends State<_Home> {
   Object? failure;
   String? _lastHome, _notice;
   bool? _nativeSync;
+  bool _toolOpen = false;
+  final _opening = <SshSession>{};
+
+  Future<void> _openPage(Widget child) async {
+    if (_toolOpen || connecting != null || !mounted) return;
+    FocusManager.instance.primaryFocus?.unfocus();
+    setState(() => _toolOpen = true);
+    try {
+      await Navigator.of(
+        context,
+      ).push(MaterialPageRoute<void>(builder: (_) => child));
+    } finally {
+      if (mounted) setState(() => _toolOpen = false);
+    }
+  }
+
+  void _route(Host host) {
+    if (book.hosts.contains(host))
+      unawaited(_openPage(RoutePage(book: book, host: host)));
+  }
+
+  void _tool(String action, (Host, SshSession) pair) {
+    final (host, session) = pair;
+    if (!session.connected ||
+        session.fileOnly ||
+        sessions[host.id]?.$2 != session)
+      return;
+    final screen = switch (action) {
+      'monitor' => MonitorPage(host: host, session: session),
+      'tunnels' => TunnelsPage(host: host, session: session),
+      _ => OperationsPage(
+        host: host,
+        session: session,
+        agent: action == 'agent',
+        targets: () => [
+          for (final p in sessions.values)
+            if (p.$2.connected && !p.$2.fileOnly) p,
+        ],
+      ),
+    };
+    unawaited(_openPage(screen));
+  }
+
+  Future<void> _shell(Host host, SshSession session) async {
+    if (!_opening.add(session)) return;
+    setState(() {});
+    try {
+      await session.openShell();
+      if (!mounted ||
+          sessions[host.id]?.$2 != session ||
+          session.fileOnly ||
+          !session.connected)
+        return;
+      if (active == host.id && page == 1) _show(host.id, false);
+    } catch (e) {
+      if (mounted && active == host.id && sessions[host.id]?.$2 == session) {
+        context.notify(context.error(e));
+      }
+    } finally {
+      if (mounted) setState(() => _opening.remove(session));
+    }
+  }
 
   @override
   void initState() {
@@ -231,10 +304,22 @@ class _HomeState extends State<_Home> {
       return;
     }
     if (sessions.containsKey(host.id) && !_offline(host.id)) {
+      final session = sessions[host.id]!.$2;
+      if (!sftp && session.fileOnly) {
+        _show(host.id, true);
+        await _shell(host, session);
+        return;
+      }
       _show(host.id, sftp);
       return;
     }
-    final session = widget.newSession();
+    final session = widget.newSession()
+      ..routes = book
+      ..allowFileOnly = sftp;
+    session.onShellClosed = () {
+      if (mounted && sessions[host.id]?.$2 == session)
+        setState(() => fileTabs.add(host.id));
+    };
     setState(() {
       reconnectErrors.remove(host.id);
       connecting = session;
@@ -342,7 +427,11 @@ class _HomeState extends State<_Home> {
     final working = page == 1 && pair != null;
     if (Platform.isIOS)
       _updateHome(
-        !working && connecting == null && !loading && failure == null,
+        !_toolOpen &&
+            !working &&
+            connecting == null &&
+            !loading &&
+            failure == null,
       );
     final labels = [
       t('Servers', 'Серверы'),
@@ -398,7 +487,15 @@ class _HomeState extends State<_Home> {
         session: pair.$2,
         host: pair.$1,
         files: fileTabs.contains(pair.$1.id),
-        toggle: () => _show(pair.$1.id, !fileTabs.contains(pair.$1.id)),
+        toggle: () {
+          if (pair.$2.fileOnly) {
+            unawaited(_shell(pair.$1, pair.$2));
+          } else {
+            _show(pair.$1.id, !fileTabs.contains(pair.$1.id));
+          }
+        },
+        opening: _opening.contains(pair.$2),
+        tool: (action) => _tool(action, pair),
         disconnect: _disconnect,
       );
     } else if (Platform.isIOS) {
@@ -416,6 +513,7 @@ class _HomeState extends State<_Home> {
           }
         },
         connect: _connect,
+        route: _route,
         sync: () => navigate(2),
       );
     }

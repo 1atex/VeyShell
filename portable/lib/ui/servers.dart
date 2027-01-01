@@ -11,6 +11,7 @@ class Servers extends StatefulWidget {
     required this.connected,
     required this.offline,
     required this.review,
+    required this.route,
     required this.connect,
     required this.sync,
     super.key,
@@ -19,6 +20,7 @@ class Servers extends StatefulWidget {
   final Set<String> connected;
   final Set<String> offline;
   final ValueChanged<Host> review;
+  final ValueChanged<Host> route;
   final void Function(Host, bool) connect;
   final VoidCallback sync;
   @override
@@ -206,6 +208,14 @@ class _ServersState extends State<Servers> {
             ],
           ),
           const SizedBox(height: 14),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              icon: const Icon(Icons.alt_route_rounded),
+              label: Text(t('Proxy & jump hosts', 'Прокси и переходы SSH')),
+              onPressed: () => launch(() => widget.route(h)),
+            ),
+          ),
           Divider(color: context.colors.outlineVariant),
           const SizedBox(height: 8),
           Row(
